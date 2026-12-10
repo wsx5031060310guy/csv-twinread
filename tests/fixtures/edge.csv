@@ -1,0 +1,5 @@
+id,zip,code,status,amount,big_id,when_iso,when_us,flag,yn,name,note
+1,02134,007,NA,10,9007199254740993,2026-01-02,01/02/2026,true,yes,  Alice,ok
+2,10001,010,ok,,9007199254740995,2026-01-03,02/03/2026,false,no,Bob  ,N/A
+3,94105,100,null,12.5,,2026-01-04,03/04/2026,TRUE,yes,"Carol, Jr.",
+4,00501,001,None,7,9007199254740997,2026-01-05,04/05/2026,0,no,Dan,nan
