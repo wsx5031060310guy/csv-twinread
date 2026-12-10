@@ -3,13 +3,14 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
 from .core import inspect
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        self.print_usage()
+        self.print_usage(sys.stderr)
         self.exit(3, f"{self.prog}: error: {message}\n")
 
 

@@ -2,7 +2,7 @@
 
 import csv
 import datetime as dt
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import numbers
 import platform
 import re
@@ -60,8 +60,11 @@ def compare_cell(pandas_value, duckdb_value):
         word = word.strip()
         if not NUMBER_TEXT.fullmatch(word):
             return "value"
-        target = Decimal(repr(number)) if isinstance(number, float) else number
-        return "type" if Decimal(word) == target else "value"
+        try:
+            target = Decimal(repr(number)) if isinstance(number, float) else number
+            return "type" if Decimal(word) == target else "value"
+        except InvalidOperation:
+            return "value"
 
     if (isinstance(a, (dt.date, dt.datetime)) and isinstance(b, str)) or (isinstance(b, (dt.date, dt.datetime)) and isinstance(a, str)):
         date, word = (a, b) if isinstance(a, (dt.date, dt.datetime)) else (b, a)

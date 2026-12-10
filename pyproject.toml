@@ -7,12 +7,10 @@ name = "csv-twinread"
 version = "0.1.0"
 description = "Compare pandas and DuckDB default CSV reads"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "pandas>=2.2,<3.1; python_version < '3.11'",
-    "pandas>=2.2; python_version >= '3.11'",
-    "duckdb>=1.1,<2; python_version < '3.11'",
-    "duckdb>=1.1; python_version >= '3.11'",
+    "pandas>=2.2",
+    "duckdb>=1.1",
 ]
 
 [project.scripts]
@@ -23,8 +21,8 @@ dev = ["pytest>=8"]
 
 [tool.uv]
 constraint-dependencies = [
-    "pandas==3.1.2; python_version >= '3.11'",
-    "duckdb==2.0.1; python_version >= '3.11'",
+    "pandas==3.1.2",
+    "duckdb==2.0.1",
 ]
 
 [tool.setuptools.packages.find]

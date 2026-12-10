@@ -43,3 +43,10 @@ def test_json_report_and_all():
 def test_missing_file_and_invalid_option():
     assert run("not-here.csv").returncode == 3
     assert run("--invalid").returncode == 3
+
+
+def test_invalid_option_writes_usage_to_stderr_only():
+    result = run("--json", "--invalid")
+    assert result.returncode == 3
+    assert result.stdout == ""
+    assert "usage: twinread" in result.stderr

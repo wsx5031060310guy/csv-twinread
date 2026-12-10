@@ -36,6 +36,10 @@ def test_comparison_rules(a, b, expected):
     assert compare_cell(a, b) == expected
 
 
+def test_huge_numeric_text_returns_value():
+    assert compare_cell(float("inf"), "1e10000000000000000000") == "value"
+
+
 def test_fallback_string_equality():
     class Printable:
         def __str__(self):
