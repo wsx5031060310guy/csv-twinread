@@ -50,3 +50,13 @@ def test_invalid_option_writes_usage_to_stderr_only():
     assert result.returncode == 3
     assert result.stdout == ""
     assert "usage: twinread" in result.stderr
+
+
+def test_duckdb_error_raised_only_at_fetch_is_a_read_failure(tmp_path):
+    # DuckDB 只取樣前段就定型別；第 30001 列的 abc 要到 fetchall 才報錯
+    path = tmp_path / "late.csv"
+    path.write_text("id,v\n" + "".join(f"{i},{i}\n" for i in range(1, 30001)) + "30001,abc\n")
+    result = run(str(path), "--json")
+    assert result.returncode == 2, result.stderr
+    report = json.loads(result.stdout)
+    assert report["structure"]["duckdb"]["error"].startswith("ConversionException")

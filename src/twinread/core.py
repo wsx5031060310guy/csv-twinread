@@ -146,6 +146,7 @@ def inspect(path, all_cells=False):
     except Exception as exc:
         structure["duckdb"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("DuckDB read failed")
+        relation = None  # read_csv 是延後執行，錯誤可能到 fetchall 才出現
     if frame is None or relation is None:
         structure["blocking"] = True
         return report
