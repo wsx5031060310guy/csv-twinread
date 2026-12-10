@@ -1,0 +1,60 @@
+---
+name: csv-twinread
+description: Use when code reads a CSV file with pandas or DuckDB, when moving a data pipeline between pandas and DuckDB, or when a value, ID, ZIP code, country code or count from a CSV looks wrong. Runs twinread to find the cells the two engines read differently and shows each cell's original text.
+---
+
+# csv-twinread
+
+pandas and DuckDB read the same CSV differently, and neither raises an error. For example:
+- pandas reads the text `NA` (North America, Namibia) as a missing value.
+- pandas drops the leading zero in a ZIP code like `02134`.
+- pandas turns a large ID into a rounded float when its column has a blank cell.
+
+`twinread` reads the file with both engines on their default settings and reports every column where they disagree.
+
+## When to run it
+
+- Before you replace `pd.read_csv` with DuckDB, or DuckDB with pandas.
+- Before you trust IDs, codes or counts loaded from a CSV you did not create.
+- When results from the two engines, or from before and after a migration, do not match.
+
+## Steps
+
+1. Run it on the real input file, in the environment the code runs in:
+
+   ```sh
+   twinread path/to/file.csv --json
+   ```
+
+   If `twinread` is not installed, run `uvx csv-twinread path/to/file.csv --json` instead. Note that `uvx` uses the newest pandas and DuckDB, not the project's versions.
+
+2. Read the exit code:
+
+   | Code | Meaning |
+   |---|---|
+   | 0 | The engines agree on every value. `type`-only differences are allowed. |
+   | 1 | Some columns differ. |
+   | 2 | The engines could not be compared. Read `structure.problems` and the two `error` fields. |
+   | 3 | File not found or bad arguments. |
+
+3. For each column whose `kind` is `value` or `missing`, look at `first`:
+   - `raw` is the text in the file.
+   - `pandas` and `duckdb` are what each engine read.
+
+   Decide which engine is right **by comparing against `raw`**, not by trusting either engine. Run again with `--all` when you need every differing cell.
+
+4. Fix the read in the code you keep: set the column type and the missing-value markers yourself rather than relying on defaults.
+   - pandas: `dtype={"zip": str}`, `keep_default_na=False, na_values=[""]`, `dtype={"id": "Int64"}`.
+   - DuckDB (Python API): `dtype={"zip": "VARCHAR"}`, `na_values=["", "NA"]`, `date_format="%m/%d/%Y"`, `all_varchar=True`.
+
+5. Columns with kind `type` hold the same values in different types, for example text against `DATE`, or `yes` against `True`. They only matter if the code depends on the type, such as string methods on a date column.
+
+## Report to the user
+
+List each `value` or `missing` column with:
+- its first differing cell: row, line, raw text, and what each engine read;
+- the fix you applied, or the fix you recommend.
+
+Include the pandas and DuckDB versions from `versions`. Results change between versions.
+
+Do not tell the user the data is clean just because the exit code is 0. twinread only compares the two engines. Both can change the text the same way, for example both reading `007` as `7`.

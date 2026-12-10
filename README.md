@@ -1,16 +1,102 @@
 # csv-twinread
 
-Compare the default CSV reads of pandas and DuckDB, by column and cell.
+Read one CSV with **pandas** and **DuckDB**, both on their default settings, and find the cells where the two engines disagree.
 
-```sh
-uv run twinread path/to/file.csv
-uv run twinread path/to/file.csv --json
-uv run twinread path/to/file.csv --all --json
+Use it before you move a pipeline from pandas to DuckDB (or back), or when a number or ID from a CSV looks wrong.
+
+## Example
+
+[airport-codes.csv](https://github.com/datasets/airport-codes) has 86,502 airports. In the `continent` column, `NA` means North America. In `iso_country`, `NA` is Namibia.
+
+```console
+$ twinread airport-codes.csv
+airport-codes.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.13, twinread 0.1.0
+Rows: pandas 86502, DuckDB 86502; columns: pandas 13, DuckDB 13
+continent: str vs VARCHAR (missing); missing=39935, value=0; first row=1, line=2, raw='NA', pandas=None, DuckDB='NA'
+iso_country: str vs VARCHAR (missing); missing=303, value=0; first row=28451, line=28452, raw='NA', pandas=None, DuckDB='NA'
+elevation_ft: float64 vs BIGINT (type)
 ```
 
-Exit codes: 0 for agreement (type differences allowed), 1 for value or
-nonblocking structure differences, 2 for blocking structure differences,
-and 3 for a missing file or invalid arguments.
+pandas reads every `NA` as a missing value. That drops North America from 39,935 airports and Namibia from 303 airports. DuckDB keeps the text. Neither engine raises an error.
 
-Version 0.1 reads the entire file into memory. It does not check whether
-both engines changed the same value relative to the source text.
+[tests/fixtures/edge.csv](tests/fixtures/edge.csv) shows the other common cases:
+
+| What the CSV holds | pandas reads | DuckDB reads |
+|---|---|---|
+| ZIP code `02134` | `2134` (int) | `'02134'` |
+| ID `9007199254740993` in a column with a blank cell | `9007199254740992.0` (float, wrong) | `9007199254740993` |
+| `NA`, `N/A`, `null`, `None`, `nan` in a text column | missing | the text |
+| `2026-01-02` | the text | a `DATE` |
+| `yes` / `no` | the text | `True` / `False` |
+
+These results come from pandas 3.1.2 and DuckDB 2.0.1. Other versions can behave differently, so the report prints the versions it used. Run it again after you upgrade either engine.
+
+## Install
+
+```sh
+pip install csv-twinread       # into the environment your code runs in
+uvx csv-twinread data.csv      # one-off run with the newest pandas and DuckDB
+```
+
+It needs Python 3.11+, pandas 2.2+ and DuckDB 1.1+. Install it next to your code to test the exact pandas and DuckDB versions you use. `uvx` gives you the newest versions instead.
+
+## Usage
+
+```sh
+twinread data.csv             # one line per column that differs, with its first differing cell
+twinread data.csv --all       # list every differing cell
+twinread data.csv --json      # machine-readable report (for CI and coding agents)
+```
+
+Each cell falls into one of four kinds:
+
+| Kind | Meaning |
+|---|---|
+| `equal` | Same value. |
+| `type` | Same value, different type (for example `'2026-01-02'` and a `DATE`). |
+| `missing` | One engine reads a missing value, the other reads a value. |
+| `value` | Both engines read a value, but the values differ. |
+
+A column's kind is its worst cell: `value`, then `missing`, then `type` (the two type families differ, for example `str` and `DATE`), then `equal`.
+
+The report always shows the cell's original text from the file. It reads that text with Python's `csv` module, so you can tell which engine is right.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | No `value` or `missing` columns. `type`-only differences still exit 0. |
+| 1 | At least one `value` or `missing` column, or column names differ. |
+| 2 | The engines cannot be compared: one failed to read the file, or the row or column counts differ. |
+| 3 | File not found or bad arguments. |
+
+## Fixing what it finds
+
+Pin down the columns twinread flags, in whichever engine you keep:
+
+```python
+# pandas: keep codes as text, stop treating "NA" as missing, keep big IDs exact
+pd.read_csv(path, dtype={"zip": str}, keep_default_na=False, na_values=[""])
+pd.read_csv(path, dtype={"big_id": "Int64"})
+
+# DuckDB (Python API): set types and missing-value markers yourself
+duckdb.read_csv(path, dtype={"zip": "VARCHAR"}, na_values=["", "NA"])
+duckdb.read_csv(path, date_format="%m/%d/%Y", dtype={"when_us": "DATE"})
+```
+
+twinread itself only compares default reads. After you pin the types, check your own output against the raw text twinread printed.
+
+## For coding agents
+
+[skills/csv-twinread/SKILL.md](skills/csv-twinread/SKILL.md) is an agent skill. Copy it to `~/.claude/skills/csv-twinread/` (Claude Code) or to your agent's skills folder. It tells the agent when to run `twinread --json` and how to read the report.
+
+## Limits (version 0.1)
+
+- It compares **default** reads only. It does not try your own `read_csv` arguments.
+- It reads the whole file into memory with both engines. An 8.8 MB file with 1.1 million cells takes about 2 seconds.
+- It is built for UTF-8, comma-separated files with a header row. Other files are still read, but the report may only say that the engines disagree on the file's structure.
+- It does not catch the case where both engines change the text the same way (for example both read `007` as `7`).
+
+## License
+
+MIT
