@@ -19,7 +19,7 @@ elevation_ft: float64 vs BIGINT (type)
 
 pandas reads every `NA` as a missing value. That drops North America from 39,935 airports and Namibia from 303 airports. DuckDB keeps the text. Neither engine raises an error.
 
-[tests/fixtures/edge.csv](tests/fixtures/edge.csv) shows the other common cases:
+[tests/fixtures/edge.csv](https://github.com/wsx5031060310guy/csv-twinread/blob/main/tests/fixtures/edge.csv) shows the other common cases:
 
 | What the CSV holds | pandas reads | DuckDB reads |
 |---|---|---|
@@ -88,7 +88,7 @@ twinread itself only compares default reads. After you pin the types, check your
 
 ## For coding agents
 
-[skills/csv-twinread/SKILL.md](skills/csv-twinread/SKILL.md) is an agent skill. Copy it to `~/.claude/skills/csv-twinread/` (Claude Code) or to your agent's skills folder. It tells the agent when to run `twinread --json` and how to read the report.
+[skills/csv-twinread/SKILL.md](https://github.com/wsx5031060310guy/csv-twinread/blob/main/skills/csv-twinread/SKILL.md) is an agent skill. Copy it to `~/.claude/skills/csv-twinread/` (Claude Code) or to your agent's skills folder. It tells the agent when to run `twinread --json` and how to read the report.
 
 ## Limits (version 0.1)
 

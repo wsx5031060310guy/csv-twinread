@@ -8,11 +8,22 @@ version = "0.1.0"
 license = "MIT"
 description = "Compare pandas and DuckDB default CSV reads"
 readme = "README.md"
+keywords = ["csv", "pandas", "duckdb", "data-quality", "migration", "agent-skills"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Database",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Environment :: Console",
+]
 requires-python = ">=3.11"
 dependencies = [
     "pandas>=2.2",
     "duckdb>=1.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/wsx5031060310guy/csv-twinread"
+Issues = "https://github.com/wsx5031060310guy/csv-twinread/issues"
 
 [project.scripts]
 twinread = "twinread.cli:main"
