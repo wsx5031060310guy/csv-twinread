@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "csv-twinread"
-version = "0.1.0"
+version = "0.1.1"
 license = "MIT"
 description = "Compare pandas and DuckDB default CSV reads"
 readme = "README.md"
@@ -27,6 +27,7 @@ Issues = "https://github.com/wsx5031060310guy/csv-twinread/issues"
 
 [project.scripts]
 twinread = "twinread.cli:main"
+csv-twinread = "twinread.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

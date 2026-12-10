@@ -60,3 +60,15 @@ def test_duckdb_error_raised_only_at_fetch_is_a_read_failure(tmp_path):
     assert result.returncode == 2, result.stderr
     report = json.loads(result.stdout)
     assert report["structure"]["duckdb"]["error"].startswith("ConversionException")
+
+
+def test_package_name_is_also_a_command():
+    # 讓 `uvx csv-twinread FILE` 可以直接跑（README 與 SKILL.md 都這樣寫）
+    result = subprocess.run(["csv-twinread", "tests/fixtures/ok.csv"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_reported_version_matches_installed_package():
+    from importlib.metadata import version
+    report = json.loads(run("tests/fixtures/ok.csv", "--json").stdout)
+    assert report["versions"]["twinread"] == version("csv-twinread")
