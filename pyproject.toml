@@ -30,7 +30,10 @@ twinread = "twinread.cli:_entrypoint"
 csv-twinread = "twinread.cli:_entrypoint"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "hypothesis>=6",
+    "pytest>=8",
+]
 
 [tool.uv]
 constraint-dependencies = [

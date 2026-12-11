@@ -48,7 +48,11 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="write a machine-readable JSON report")
     parser.add_argument("--all", action="store_true", help="include every differing cell in --json output")
     args = parser.parse_args(argv)
-    if not Path(args.file).is_file():
+    try:
+        is_file = Path(args.file).is_file()
+    except (OSError, ValueError):
+        is_file = False
+    if not is_file:
         parser.exit(3, f"twinread: file not found: {args.file}\n")
     report = inspect(args.file, all_cells=args.all)
     try:
