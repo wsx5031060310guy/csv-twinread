@@ -9,7 +9,9 @@ import os
 from pathlib import PureWindowsPath
 import platform
 import re
+import shutil
 import sys
+import tempfile
 
 import duckdb
 import pandas as pd
@@ -84,8 +86,16 @@ def compare_cell(pandas_value, duckdb_value):
         if word == date.isoformat():
             return "type"
         try:
-            if isinstance(date, dt.time) and re.fullmatch(r"\d:\d{2}(?::\d{2}(?:\.\d+)?)?", word):
-                word = "0" + word
+            if isinstance(date, dt.time):
+                parts = re.fullmatch(r"(\d{1,2}):(\d{1,2}):(\d{1,2})(\.\d+)?", word)
+                if parts:
+                    hour, minute, second, fraction = parts.groups()
+                    word = f"{int(hour):02}:{int(minute):02}:{int(second):02}{fraction or ''}"
+                elif re.fullmatch(r"\d:\d{2}", word):
+                    word = "0" + word
+                fraction = re.search(r"\.(\d+)$", word)
+                if fraction and any(digit != "0" for digit in fraction.group(1)[6:]):
+                    return "value"
             parsed = (dt.datetime.fromisoformat(word) if isinstance(date, dt.datetime) else
                       dt.time.fromisoformat(word) if isinstance(date, dt.time) else dt.date.fromisoformat(word))
             if isinstance(date, dt.datetime) and date.utcoffset() is not None and parsed.utcoffset() is not None:
@@ -156,6 +166,17 @@ def _duckdb_path(path):
     return path if "\\" in path else glob.escape(path)
 
 
+def _duckdb_read(path):
+    if os.name != "nt" and "\\" in path and any(char in path for char in "*?["):
+        with tempfile.TemporaryDirectory() as directory:
+            safe_path = os.path.join(directory, "source.csv")
+            shutil.copyfile(path, safe_path)
+            relation = duckdb.read_csv(safe_path)
+            return relation, relation.fetchall()
+    relation = duckdb.read_csv(_duckdb_path(path))
+    return relation, relation.fetchall()
+
+
 def inspect(path, all_cells=False):
     path = str(path)
     report = {
@@ -174,8 +195,7 @@ def inspect(path, all_cells=False):
         structure["pandas"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("pandas read failed")
     try:
-        relation = duckdb.read_csv(_duckdb_path(path))
-        duck_rows = relation.fetchall()
+        relation, duck_rows = _duckdb_read(path)
         duck_types = [str(t) for t in relation.types]
         structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns))
     except Exception as exc:

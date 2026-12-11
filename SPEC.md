@@ -35,7 +35,7 @@
 ### 1. 讀取
 
 1. 用 `pandas.read_csv(path)` 讀。例外要接住，記下 `type(e).__name__` 和訊息第一行，不讓程式中斷。
-2. 用 `duckdb.read_csv(path)` 讀；含 glob 字元的字面路徑先跳脫，POSIX 路徑含字面反斜線時依 DuckDB 的路徑行為傳入，Windows 分隔符則先轉成 `/` 再跳脫。結果用 `.fetchall()` 取出 Python tuple；欄名用 `.columns`、型別用 `str(t) for t in .types`。例外同樣接住。
+2. 用 `duckdb.read_csv(path)` 讀；含 glob 字元的字面路徑先跳脫。POSIX 路徑同時含字面反斜線與 glob 字元時，先複製到暫存的安全檔名，再交給 DuckDB，以免讀到另一個檔案；Windows 分隔符則先轉成 `/` 再跳脫。結果用 `.fetchall()` 取出 Python tuple；欄名用 `.columns`、型別用 `str(t) for t in .types`。例外同樣接住。
 3. 原始文字：用標準函式庫 `csv.reader` 開檔（`encoding="utf-8-sig"`、`newline=""`），第一列是標題。
    - 遇到空列（`[]`）就跳過，但每一列（包括空列）都要用來推算行號。
    - 每筆資料的起始行號 ＝ 前一次 `reader.line_num` ＋ 1。多行引號欄位也照這個規則。
@@ -85,7 +85,7 @@
    - 符合格式且相等 → `type`；其他情況（例如 `"02134"` 對 `2134`）→ `value`。
 8. 一邊是 `datetime.date`、`datetime.datetime` 或 `datetime.time`、另一邊是 str：
    - 先試 `s == v.isoformat()`。
-   - 再試相應的 `fromisoformat(s)`，看是否等於 `v`；`time` 可接受未補零的小時，例如 `1:05`。
+   - 再試相應的 `fromisoformat(s)`，看是否等於 `v`；`time` 可接受未補零的小時、分或秒，例如 `1:05`、`10:5:7`。超過微秒的非零小數秒若被截斷，判為 `value`。
    - 任一成立 → `type`，否則 `value`。
    - pandas 的 Timestamp 先用 `.to_pydatetime()` 轉換。
 9. 其他情況：`str(a) == str(b)` → `type`，否則 `value`。
@@ -102,7 +102,7 @@
 - `row`：資料列序號，從 1 開始，不含標題。
 - `line`：該筆資料在檔案中的起始行號。
 - `raw`：原始文字或 `null`。
-- `pandas`、`duckdb`：值用 `repr` 產生的字串；缺值寫成 `null`。
+- `pandas`、`duckdb`：值用 `repr` 產生的字串；帶時區的 datetime 先轉成 UTC 再產生字串；缺值寫成 `null`。
 - `pandas_py_type`、`duckdb_py_type`：Python 型別名稱。
 - `kind`：`missing` 或 `value`。
 

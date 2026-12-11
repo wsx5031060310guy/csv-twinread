@@ -176,12 +176,13 @@ def test_long_csv_field_keeps_raw_text_and_line(tmp_path):
 
 
 @pytest.mark.parametrize("name,other", [
-    ("a\\*.csv", "a\\1.csv"),
-    ("a\\q?.csv", "a\\q1.csv"),
-    ("a\\[x].csv", "a\\x.csv"),
+    ("a\\*.csv", "a/1.csv"),
+    ("a\\q?.csv", "a/q1.csv"),
+    ("a\\[x].csv", "a/x.csv"),
 ])
 def test_duckdb_reads_literal_backslash_and_glob_filename(tmp_path, name, other):
     (tmp_path / name).write_text("code,n\nNA,1\n")
+    (tmp_path / "a").mkdir()
     (tmp_path / other).write_text("code,n\nUS,1\n")
     report = inspect(tmp_path / name)
     assert report["structure"]["blocking"] is False
@@ -207,9 +208,29 @@ def test_unpadded_hour_is_same_time(tmp_path):
     assert (column["missing_cells"], column["value_cells"]) == (0, 0)
 
 
+def test_unpadded_minute_and_second_are_same_time(tmp_path):
+    path = tmp_path / "time.csv"
+    path.write_text("id,t\n1,10:05:7\n2,10:5:07\n3,10:5:7\n")
+    column = inspect(path)["columns"][1]
+    assert (column["pandas_type"], column["duckdb_type"], column["kind"]) == ("str", "TIME", "type")
+    assert (column["missing_cells"], column["value_cells"]) == (0, 0)
+    assert compare_cell(dt.time(1, 5), "1:5") == "value"
+
+
+def test_time_precision_lost_after_microseconds_is_value(tmp_path):
+    path = tmp_path / "time.csv"
+    path.write_text("id,t\n1,10:00:00.1234567\n2,11:00:00\n")
+    column = inspect(path)["columns"][1]
+    assert (column["pandas_type"], column["duckdb_type"], column["kind"]) == ("str", "TIME", "value")
+    assert (column["missing_cells"], column["value_cells"]) == (0, 1)
+    assert (column["first"]["row"], column["first"]["raw"], column["first"]["duckdb"]) == (
+        1, "10:00:00.1234567", "datetime.time(10, 0, 0, 123456)")
+    assert compare_cell(dt.time(10, 0, 0, 123456), "10:00:00.1234560") == "type"
+
+
 def test_aware_datetime_at_year_boundary_does_not_overflow():
-    local = dt.datetime(1, 1, 1, 3, tzinfo=ZoneInfo("Asia/Taipei"))
-    assert compare_cell(local, "0001-01-01T03:00:00+08:00") == "value"
+    local = dt.datetime(1, 1, 1, 1, 30, tzinfo=dt.timezone(dt.timedelta(hours=15)))
+    assert compare_cell(local, "0001-01-01T00:30:00+14:00") == "type"
 
 
 def test_year_boundary_aware_datetime_display_does_not_overflow():

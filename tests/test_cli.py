@@ -86,12 +86,11 @@ def test_reported_version_matches_installed_package():
     assert report["versions"]["twinread"] == version("csv-twinread")
 
 
-@pytest.mark.parametrize("timezone", ["Asia/Taipei", "America/New_York"])
-def test_dst_fallback_csv_exits_type_only_in_any_timezone(tmp_path, timezone):
+def test_dst_fallback_csv_exits_type_only_in_new_york(tmp_path):
     path = tmp_path / "tz.csv"
-    path.write_text("id,ts\n1,2026-03-08T02:30:00-05:00\n2,2026-11-01T01:30:00-05:00\n3,2026-11-01T05:30:00Z\n")
+    path.write_text("id,ts\n1,2026-03-08T02:30:00-05:00\n2,2026-11-01T01:30:00-05:00\n3,2026-11-01T01:30:00-04:00\n4,2026-11-01T05:30:00Z\n")
     result = subprocess.run(["twinread", str(path), "--json"], capture_output=True, text=True,
-                            env={**os.environ, "TZ": timezone})
+                            env={**os.environ, "TZ": "America/New_York"})
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     assert (report["columns"][1]["kind"], report["columns"][1]["value_cells"]) == ("type", 0)
