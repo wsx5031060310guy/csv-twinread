@@ -38,11 +38,11 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
    | 3 | File not found or bad arguments. |
    | 4 | Output failed; the report was not written successfully. |
 
-3. For each column whose `kind` is `value` or `missing`, look at `first`:
+3. In the JSON report, inspect `columns`. For each column whose `kind` is `value` or `missing`, look at `first`:
    - `raw` is the text in the file.
-   - `pandas` and `duckdb` are what each engine read.
+   - `pandas` and `duckdb` are string representations of what each engine read (or `null` for a missing value), not the original typed values.
 
-   Decide which engine is right **by comparing against `raw`**, not by trusting either engine. Run again with `--all` when you need every differing cell.
+   Decide which engine is right **by comparing against `raw`**, not by trusting either engine. Run again with `--all --json` when you need every differing cell in `columns[].cells`; without `--all`, that field is `null`.
 
 4. Fix the read in the code you keep: set the column type and the missing-value markers yourself rather than relying on defaults.
    - pandas: `dtype={"zip": str}`, `keep_default_na=False, na_values=[""]`, `dtype={"id": "Int64"}`.
