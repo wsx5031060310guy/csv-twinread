@@ -16,7 +16,7 @@ This snapshot has 86,502 airport records. In the `continent` column, `NA` means 
 
 ```console
 $ twinread airport-codes.csv
-airport-codes.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.13, twinread 0.1.1
+airport-codes.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.13, twinread 0.2.0
 Rows: pandas 86502, DuckDB 86502; columns: pandas 13, DuckDB 13
 continent: str vs VARCHAR (missing); missing=39935, value=0; first row=1, line=2, raw='NA', pandas=None, DuckDB='NA'
 iso_country: str vs VARCHAR (missing); missing=303, value=0; first row=28451, line=28452, raw='NA', pandas=None, DuckDB='NA'
