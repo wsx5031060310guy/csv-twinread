@@ -3,9 +3,10 @@
 import argparse
 import json
 from pathlib import Path
+import stat
 import sys
 
-from .core import inspect
+from . import __version__
 
 
 class Parser(argparse.ArgumentParser):
@@ -44,17 +45,42 @@ def _text(report):
 def main(argv=None):
     parser = Parser(prog="twinread", description="Compare pandas and DuckDB default CSV reads.",
                     epilog="Exit codes: 0 no value differences; 1 differences; 2 cannot compare; 3 bad input; 4 output failed.")
-    parser.add_argument("file", help="CSV file to compare")
+    parser.add_argument("file", metavar="PATH", help="CSV file to compare")
     parser.add_argument("--json", action="store_true", help="write a machine-readable JSON report")
     parser.add_argument("--all", action="store_true", help="include every differing cell in --json output")
+    parser.add_argument("--version", action="version", version=f"csv-twinread {__version__}",
+                        help="show the version and exit")
     args = parser.parse_args(argv)
     try:
-        is_file = Path(args.file).is_file()
-    except (OSError, ValueError):
-        is_file = False
-    if not is_file:
-        parser.exit(3, f"twinread: file not found: {args.file}\n")
+        mode = Path(args.file).stat().st_mode
+        if not stat.S_ISREG(mode):
+            parser.exit(3, f"twinread: error: cannot read {args.file}: not a regular file\n")
+    except (OSError, ValueError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        parser.exit(3, f"twinread: error: cannot read {args.file}: {reason}\n")
+    try:
+        from .core import inspect
+    except ImportError as exc:
+        dependency = exc.name or "required dependency"
+        parser.exit(3, f"twinread: error: {dependency} is not installed\n")
     report = inspect(args.file, all_cells=args.all)
+    report["tool"] = "csv-twinread"
+    report["version"] = __version__
+    report["libraries"] = [
+        {"name": name, "status": "error" if report["structure"][name]["error"] else "ok",
+         "version": report["versions"][name], "reason": report["structure"][name]["error"]}
+        for name in ("pandas", "duckdb")
+    ]
+    summary = report["summary"]
+    summary["columns"] = len(report["columns"])
+    summary["differ"] = summary["value_columns"] + summary["missing_columns"]
+    if report["structure"]["blocking"]:
+        code = 2
+    elif report["structure"]["problems"] or summary["differ"]:
+        code = 1
+    else:
+        code = 0
+    summary["exit_code"] = code
     try:
         if sys.stdout is None:
             raise AttributeError("stdout unavailable")
@@ -68,11 +94,7 @@ def main(argv=None):
         except (OSError, UnicodeError, AttributeError):
             pass
         return 4
-    if report["structure"]["blocking"]:
-        return 2
-    if report["structure"]["problems"] or any(c["kind"] in {"value", "missing"} for c in report["columns"]):
-        return 1
-    return 0
+    return code
 
 
 def _entrypoint():

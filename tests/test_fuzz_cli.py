@@ -12,7 +12,7 @@ from twinread.cli import main
 
 FUZZ = settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 EXIT_CODES = {0, 1, 2, 3, 4}
-REPORT_KEYS = {"file", "versions", "structure", "columns", "summary"}
+REPORT_KEYS = {"tool", "version", "file", "versions", "libraries", "structure", "columns", "summary"}
 
 
 def invoke(path, *options):
@@ -37,7 +37,8 @@ def test_oversized_filename_is_bad_input():
     code, output, error = invoke("x" * 300, "--json")
     assert code == 3
     assert output == ""
-    assert "file not found" in error
+    assert "twinread: error: cannot read" in error
+    assert "File name too long" in error
 
 
 @FUZZ
@@ -51,7 +52,7 @@ def test_json_for_arbitrary_file_bytes_is_complete(tmp_path, payload):
     assert set(report) == REPORT_KEYS
     assert set(report["versions"]) == {"pandas", "duckdb", "python", "twinread"}
     assert set(report["structure"]) == {"blocking", "problems", "pandas", "duckdb"}
-    assert set(report["summary"]) == {"value_columns", "missing_columns", "type_columns", "equal_columns"}
+    assert set(report["summary"]) == {"value_columns", "missing_columns", "type_columns", "equal_columns", "columns", "differ", "exit_code"}
     assert all(set(column) == {"index", "pandas_name", "duckdb_name", "pandas_type",
                                "duckdb_type", "kind", "missing_cells", "value_cells",
                                "cells", "first"} for column in report["columns"])
