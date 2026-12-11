@@ -3,9 +3,11 @@
 import csv
 import datetime as dt
 from decimal import Decimal, InvalidOperation
+import glob
 import numbers
 import platform
 import re
+import sys
 
 import duckdb
 import pandas as pd
@@ -13,7 +15,7 @@ import pandas as pd
 from . import __version__
 
 
-NUMBER_TEXT = re.compile(r"^[+-]?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$")
+NUMBER_TEXT = re.compile(r"^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 TRUE_TEXT = {"true", "t", "yes", "y", "1"}
 FALSE_TEXT = {"false", "f", "no", "n", "0"}
 
@@ -27,6 +29,12 @@ def _plain(value):
         except (TypeError, ValueError, AttributeError):
             pass
     return value
+
+
+def _repr_value(value):
+    if isinstance(value, dt.datetime) and value.utcoffset() is not None:
+        value = value.astimezone(dt.timezone.utc)
+    return repr(value)
 
 
 def compare_cell(pandas_value, duckdb_value):
@@ -66,12 +74,15 @@ def compare_cell(pandas_value, duckdb_value):
         except InvalidOperation:
             return "value"
 
-    if (isinstance(a, (dt.date, dt.datetime)) and isinstance(b, str)) or (isinstance(b, (dt.date, dt.datetime)) and isinstance(a, str)):
-        date, word = (a, b) if isinstance(a, (dt.date, dt.datetime)) else (b, a)
+    if (isinstance(a, (dt.date, dt.datetime, dt.time)) and isinstance(b, str)) or (isinstance(b, (dt.date, dt.datetime, dt.time)) and isinstance(a, str)):
+        date, word = (a, b) if isinstance(a, (dt.date, dt.datetime, dt.time)) else (b, a)
         if word == date.isoformat():
             return "type"
         try:
-            parsed = dt.datetime.fromisoformat(word) if isinstance(date, dt.datetime) else dt.date.fromisoformat(word)
+            parsed = (dt.datetime.fromisoformat(word) if isinstance(date, dt.datetime) else
+                      dt.time.fromisoformat(word) if isinstance(date, dt.time) else dt.date.fromisoformat(word))
+            if isinstance(date, dt.datetime) and date.utcoffset() is not None and parsed.utcoffset() is not None:
+                parsed, date = parsed.astimezone(dt.timezone.utc), date.astimezone(dt.timezone.utc)
             return "type" if parsed == date else "value"
         except ValueError:
             return "value"
@@ -110,6 +121,13 @@ def _category(name, engine):
 
 def _raw_rows(path):
     rows = []
+    field_limit = sys.maxsize
+    while True:
+        try:
+            csv.field_size_limit(field_limit)
+            break
+        except OverflowError:
+            field_limit //= 10
     with open(path, encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream)
         previous_line = 0
@@ -139,7 +157,7 @@ def inspect(path, all_cells=False):
         structure["pandas"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("pandas read failed")
     try:
-        relation = duckdb.read_csv(path)
+        relation = duckdb.read_csv(glob.escape(path))
         duck_rows = relation.fetchall()
         duck_types = [str(t) for t in relation.types]
         structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns))
@@ -183,7 +201,7 @@ def inspect(path, all_cells=False):
             line = raw[row_index][0] if raw else None
             text = raw[row_index][1][col_index] if raw and col_index < len(raw[row_index][1]) else None
             cell = {"row": row_index + 1, "line": line, "raw": text,
-                    "pandas": None if bool(pd.isna(a)) else repr(a), "duckdb": None if b is None else repr(b),
+                    "pandas": None if bool(pd.isna(a)) else _repr_value(a), "duckdb": None if b is None else _repr_value(b),
                     "pandas_py_type": type(a).__name__, "duckdb_py_type": type(b).__name__, "kind": kind}
             if entry["first"] is None:
                 entry["first"] = cell

@@ -1,5 +1,8 @@
 import json
+import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -72,3 +75,56 @@ def test_reported_version_matches_installed_package():
     from importlib.metadata import version
     report = json.loads(run("tests/fixtures/ok.csv", "--json").stdout)
     assert report["versions"]["twinread"] == version("csv-twinread")
+
+
+@pytest.mark.parametrize("timezone", ["Asia/Taipei", "America/New_York"])
+def test_dst_fallback_csv_exits_type_only_in_any_timezone(tmp_path, timezone):
+    path = tmp_path / "tz.csv"
+    path.write_text("id,ts\n1,2026-03-08T02:30:00-05:00\n2,2026-11-01T01:30:00-05:00\n3,2026-11-01T05:30:00Z\n")
+    result = subprocess.run(["twinread", str(path), "--json"], capture_output=True, text=True,
+                            env={**os.environ, "TZ": timezone})
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert (report["columns"][1]["kind"], report["columns"][1]["value_cells"]) == ("type", 0)
+
+
+@pytest.mark.parametrize("encoding,json_output", [("cp1252", True), ("ascii", False)])
+def test_output_under_restricted_encoding_keeps_result(tmp_path, encoding, json_output):
+    path = tmp_path / "cjk.csv"
+    path.write_text("名稱,值\n台北,NA\n")
+    args = ["twinread", str(path)] + (["--json"] if json_output else [])
+    result = subprocess.run(args, capture_output=True, env={**os.environ, "PYTHONIOENCODING": encoding})
+    assert result.returncode == 1, result.stderr.decode(errors="replace")
+    assert b"UnicodeEncodeError" not in result.stderr
+    if json_output:
+        report = json.loads(result.stdout)
+        assert report["columns"][0]["pandas_name"] == "名稱"
+        assert report["columns"][1]["first"]["raw"] == "NA"
+    else:
+        assert b"raw='NA'" in result.stdout
+
+
+def test_failed_stdout_uses_distinct_exit_code(tmp_path, monkeypatch):
+    from twinread.cli import main
+
+    path = tmp_path / "ok.csv"
+    path.write_text("id\n1\n")
+
+    class FailedOutput:
+        def write(self, value):
+            raise OSError("output unavailable")
+
+        def flush(self):
+            raise OSError("output unavailable")
+
+    monkeypatch.setattr(sys, "stdout", FailedOutput())
+    assert main([str(path)]) == 4
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="requires /dev/full")
+def test_failed_stdout_flush_exits_four_without_shutdown_error():
+    with open("/dev/full", "wb") as sink:
+        result = subprocess.run(["twinread", "tests/fixtures/ok.csv"], stdout=sink,
+                                stderr=subprocess.PIPE, text=True)
+    assert result.returncode == 4
+    assert result.stderr.strip() == "twinread: output failed: OSError"

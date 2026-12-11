@@ -50,7 +50,15 @@ def main(argv=None):
     if not Path(args.file).is_file():
         parser.exit(3, f"twinread: file not found: {args.file}\n")
     report = inspect(args.file, all_cells=args.all)
-    print(json.dumps(report, ensure_ascii=False) if args.json else _text(report))
+    try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="backslashreplace")
+        print(json.dumps(report, ensure_ascii=True) if args.json else _text(report))
+        sys.stdout.flush()
+    except (OSError, UnicodeError) as exc:
+        sys.stdout = None  # Prevent Python's shutdown flush from replacing exit code 4.
+        print(f"twinread: output failed: {type(exc).__name__}", file=sys.stderr)
+        return 4
     if report["structure"]["blocking"]:
         return 2
     if report["structure"]["problems"] or any(c["kind"] in {"value", "missing"} for c in report["columns"]):

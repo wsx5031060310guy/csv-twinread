@@ -69,6 +69,7 @@ Exit codes:
 | 1 | At least one `value` or `missing` column, or column names differ. |
 | 2 | The engines cannot be compared: one failed to read the file, or the row or column counts differ. |
 | 3 | File not found or bad arguments. |
+| 4 | The report could not be written to stdout. |
 
 ## Fixing what it finds
 
