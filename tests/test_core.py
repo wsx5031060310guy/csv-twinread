@@ -1,6 +1,7 @@
 import datetime as dt
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -116,3 +117,138 @@ def test_blank_line_counted_for_first_difference():
     column = next(c for c in report["columns"] if c["pandas_name"] == "b")
     assert column["kind"] == "missing"
     assert (column["first"]["row"], column["first"]["line"], column["first"]["raw"]) == (2, 4, "NA")
+
+
+@pytest.mark.parametrize("name,other", [
+    ("r[1].csv", "r1.csv"),
+    ("x*.csv", "x1.csv"),
+    ("q?.csv", "q1.csv"),
+])
+def test_duckdb_reads_literal_filename_with_glob_characters(tmp_path, name, other):
+    (tmp_path / name).write_text("code,n\nNA,1\nNA,2\n")
+    (tmp_path / other).write_text("code,n\nUS,1\nUS,2\n")
+    report = inspect(tmp_path / name)
+    assert report["structure"]["blocking"] is False
+    assert report["structure"]["duckdb"]["rows"] == 2
+    code = report["columns"][0]
+    assert (code["kind"], code["missing_cells"], code["value_cells"]) == ("missing", 2, 0)
+    assert (code["first"]["raw"], code["first"]["duckdb"]) == ("NA", "'NA'")
+
+
+def test_fallback_hour_same_instant_is_type():
+    local = dt.datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    assert compare_cell(local, "2026-11-01T05:30:00Z") == "type"
+    assert compare_cell(local, "2026-11-01T06:30:00Z") == "value"
+
+
+def test_timezone_value_display_is_independent_of_local_timezone():
+    from twinread.core import _repr_value
+
+    local = dt.datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    assert _repr_value(local) == "datetime.datetime(2026, 11, 1, 5, 30, tzinfo=datetime.timezone.utc)"
+
+
+def test_time_text_with_omitted_seconds_is_type(tmp_path):
+    path = tmp_path / "time.csv"
+    path.write_text("id,t\n1,10:00\n2,11:30\n")
+    column = inspect(path)["columns"][1]
+    assert (column["pandas_type"], column["duckdb_type"], column["kind"]) == ("str", "TIME", "type")
+    assert (column["missing_cells"], column["value_cells"]) == (0, 0)
+
+
+def test_decimal_text_with_omitted_digit_is_type(tmp_path):
+    path = tmp_path / "dot.csv"
+    path.write_text("id,v\n1,.5\n2,NA\n3,1.\n")
+    column = inspect(path, all_cells=True)["columns"][1]
+    assert (column["kind"], column["missing_cells"], column["value_cells"]) == ("missing", 1, 0)
+    assert [(cell["row"], cell["raw"], cell["kind"]) for cell in column["cells"]] == [(2, "NA", "missing")]
+    assert compare_cell(0.5, ".5") == "type"
+    assert compare_cell(1.0, "1.") == "type"
+    assert compare_cell(0.5, ".50") == "type"
+    assert compare_cell(0.5, ".6") == "value"
+
+
+def test_long_csv_field_keeps_raw_text_and_line(tmp_path):
+    path = tmp_path / "long.csv"
+    path.write_text("id,v\n1," + "x" * 200000 + "\n2,NA\n")
+    column = inspect(path)["columns"][1]
+    assert (column["first"]["row"], column["first"]["line"], column["first"]["raw"]) == (2, 3, "NA")
+
+
+@pytest.mark.parametrize("name,other", [
+    ("a\\*.csv", "a/1.csv"),
+    ("a\\q?.csv", "a/q1.csv"),
+    ("a\\[x].csv", "a/x.csv"),
+])
+def test_duckdb_reads_literal_backslash_and_glob_filename(tmp_path, name, other):
+    (tmp_path / name).write_text("code,n\nNA,1\n")
+    (tmp_path / "a").mkdir()
+    (tmp_path / other).write_text("code,n\nUS,1\n")
+    report = inspect(tmp_path / name)
+    assert report["structure"]["blocking"] is False
+    code = report["columns"][0]
+    assert (code["kind"], code["missing_cells"], code["value_cells"]) == ("missing", 1, 0)
+    assert (code["first"]["raw"], code["first"]["duckdb"]) == ("NA", "'NA'")
+
+
+def test_windows_path_separator_does_not_disable_glob_escaping(monkeypatch):
+    from types import SimpleNamespace
+    import twinread.core as core
+
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"), raising=False)
+    assert hasattr(core, "_duckdb_path")
+    assert core._duckdb_path(r"C:\data\x*.csv") == "C:/data/x[*].csv"
+
+
+def test_unpadded_hour_is_same_time(tmp_path):
+    path = tmp_path / "time.csv"
+    path.write_text("id,t\n1,1:05\n2,2:07\n")
+    column = inspect(path)["columns"][1]
+    assert (column["pandas_type"], column["duckdb_type"], column["kind"]) == ("str", "TIME", "type")
+    assert (column["missing_cells"], column["value_cells"]) == (0, 0)
+
+
+def test_unpadded_minute_and_second_are_same_time(tmp_path):
+    path = tmp_path / "time.csv"
+    path.write_text("id,t\n1,10:05:7\n2,10:5:07\n3,10:5:7\n")
+    column = inspect(path)["columns"][1]
+    assert (column["pandas_type"], column["duckdb_type"], column["kind"]) == ("str", "TIME", "type")
+    assert (column["missing_cells"], column["value_cells"]) == (0, 0)
+    assert compare_cell(dt.time(1, 5), "1:5") == "value"
+
+
+def test_time_precision_lost_after_microseconds_is_value(tmp_path):
+    path = tmp_path / "time.csv"
+    path.write_text("id,t\n1,10:00:00.1234567\n2,11:00:00\n")
+    column = inspect(path)["columns"][1]
+    assert (column["pandas_type"], column["duckdb_type"], column["kind"]) == ("str", "TIME", "value")
+    assert (column["missing_cells"], column["value_cells"]) == (0, 1)
+    assert (column["first"]["row"], column["first"]["raw"], column["first"]["duckdb"]) == (
+        1, "10:00:00.1234567", "datetime.time(10, 0, 0, 123456)")
+    assert compare_cell(dt.time(10, 0, 0, 123456), "10:00:00.1234560") == "type"
+
+
+def test_aware_datetime_at_year_boundary_does_not_overflow():
+    local = dt.datetime(1, 1, 1, 1, 30, tzinfo=dt.timezone(dt.timedelta(hours=15)))
+    assert compare_cell(local, "0001-01-01T00:30:00+14:00") == "type"
+
+
+def test_year_boundary_aware_datetime_display_does_not_overflow():
+    from twinread.core import _repr_value
+
+    local = dt.datetime(1, 1, 1, 3, tzinfo=ZoneInfo("Asia/Taipei"))
+    assert _repr_value(local).startswith("datetime.datetime(1, 1, 1, 3, 0, tzinfo=datetime.timezone(")
+
+
+def test_inspect_restores_csv_field_size_limit(tmp_path):
+    import csv
+
+    path = tmp_path / "long.csv"
+    path.write_text("id,v\n1," + "x" * 200000 + "\n2,NA\n")
+    before = csv.field_size_limit()
+    csv.field_size_limit(131072)
+    try:
+        assert inspect(path)["columns"][1]["first"]["raw"] == "NA"
+        assert csv.field_size_limit() == 131072
+    finally:
+        csv.field_size_limit(before)

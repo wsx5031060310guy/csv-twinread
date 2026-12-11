@@ -26,8 +26,8 @@ Homepage = "https://github.com/wsx5031060310guy/csv-twinread"
 Issues = "https://github.com/wsx5031060310guy/csv-twinread/issues"
 
 [project.scripts]
-twinread = "twinread.cli:main"
-csv-twinread = "twinread.cli:main"
+twinread = "twinread.cli:_entrypoint"
+csv-twinread = "twinread.cli:_entrypoint"
 
 [dependency-groups]
 dev = ["pytest>=8"]

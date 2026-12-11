@@ -42,15 +42,28 @@ def _text(report):
 
 
 def main(argv=None):
-    parser = Parser(prog="twinread")
-    parser.add_argument("file")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--all", action="store_true")
+    parser = Parser(prog="twinread", description="Compare pandas and DuckDB default CSV reads.",
+                    epilog="Exit codes: 0 no value differences; 1 differences; 2 cannot compare; 3 bad input; 4 output failed.")
+    parser.add_argument("file", help="CSV file to compare")
+    parser.add_argument("--json", action="store_true", help="write a machine-readable JSON report")
+    parser.add_argument("--all", action="store_true", help="include every differing cell in --json output")
     args = parser.parse_args(argv)
     if not Path(args.file).is_file():
         parser.exit(3, f"twinread: file not found: {args.file}\n")
     report = inspect(args.file, all_cells=args.all)
-    print(json.dumps(report, ensure_ascii=False) if args.json else _text(report))
+    try:
+        if sys.stdout is None:
+            raise AttributeError("stdout unavailable")
+        output = json.dumps(report, ensure_ascii=True) if args.json else _text(report)
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(output.encode(encoding, errors="backslashreplace").decode(encoding), file=sys.stdout)
+        sys.stdout.flush()
+    except (OSError, UnicodeError, AttributeError) as exc:
+        try:
+            print(f"twinread: output failed: {type(exc).__name__}", file=sys.stderr)
+        except (OSError, UnicodeError, AttributeError):
+            pass
+        return 4
     if report["structure"]["blocking"]:
         return 2
     if report["structure"]["problems"] or any(c["kind"] in {"value", "missing"} for c in report["columns"]):
@@ -58,5 +71,14 @@ def main(argv=None):
     return 0
 
 
+def _entrypoint():
+    result = main()
+    if result == 4:
+        # Do not let Python's final flush replace the output failure exit code.
+        sys.stdout = None
+        sys.stderr = None
+    return result
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_entrypoint())

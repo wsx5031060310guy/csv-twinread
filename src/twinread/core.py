@@ -3,9 +3,15 @@
 import csv
 import datetime as dt
 from decimal import Decimal, InvalidOperation
+import glob
 import numbers
+import os
+from pathlib import PureWindowsPath
 import platform
 import re
+import shutil
+import sys
+import tempfile
 
 import duckdb
 import pandas as pd
@@ -13,7 +19,7 @@ import pandas as pd
 from . import __version__
 
 
-NUMBER_TEXT = re.compile(r"^[+-]?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$")
+NUMBER_TEXT = re.compile(r"^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 TRUE_TEXT = {"true", "t", "yes", "y", "1"}
 FALSE_TEXT = {"false", "f", "no", "n", "0"}
 
@@ -27,6 +33,15 @@ def _plain(value):
         except (TypeError, ValueError, AttributeError):
             pass
     return value
+
+
+def _repr_value(value):
+    if isinstance(value, dt.datetime) and value.utcoffset() is not None:
+        try:
+            value = value.astimezone(dt.timezone.utc)
+        except OverflowError:
+            value = value.replace(tzinfo=dt.timezone(value.utcoffset()))
+    return repr(value)
 
 
 def compare_cell(pandas_value, duckdb_value):
@@ -66,12 +81,25 @@ def compare_cell(pandas_value, duckdb_value):
         except InvalidOperation:
             return "value"
 
-    if (isinstance(a, (dt.date, dt.datetime)) and isinstance(b, str)) or (isinstance(b, (dt.date, dt.datetime)) and isinstance(a, str)):
-        date, word = (a, b) if isinstance(a, (dt.date, dt.datetime)) else (b, a)
+    if (isinstance(a, (dt.date, dt.datetime, dt.time)) and isinstance(b, str)) or (isinstance(b, (dt.date, dt.datetime, dt.time)) and isinstance(a, str)):
+        date, word = (a, b) if isinstance(a, (dt.date, dt.datetime, dt.time)) else (b, a)
         if word == date.isoformat():
             return "type"
         try:
-            parsed = dt.datetime.fromisoformat(word) if isinstance(date, dt.datetime) else dt.date.fromisoformat(word)
+            if isinstance(date, dt.time):
+                parts = re.fullmatch(r"(\d{1,2}):(\d{1,2}):(\d{1,2})(\.\d+)?", word)
+                if parts:
+                    hour, minute, second, fraction = parts.groups()
+                    word = f"{int(hour):02}:{int(minute):02}:{int(second):02}{fraction or ''}"
+                elif re.fullmatch(r"\d:\d{2}", word):
+                    word = "0" + word
+                fraction = re.search(r"\.(\d+)$", word)
+                if fraction and any(digit != "0" for digit in fraction.group(1)[6:]):
+                    return "value"
+            parsed = (dt.datetime.fromisoformat(word) if isinstance(date, dt.datetime) else
+                      dt.time.fromisoformat(word) if isinstance(date, dt.time) else dt.date.fromisoformat(word))
+            if isinstance(date, dt.datetime) and date.utcoffset() is not None and parsed.utcoffset() is not None:
+                return "type" if parsed - date == dt.timedelta(0) else "value"
             return "type" if parsed == date else "value"
         except ValueError:
             return "value"
@@ -110,15 +138,43 @@ def _category(name, engine):
 
 def _raw_rows(path):
     rows = []
-    with open(path, encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream)
-        previous_line = 0
-        for fields in reader:
-            start = previous_line + 1
-            previous_line = reader.line_num
-            if fields:
-                rows.append((start, fields))
+    previous_limit = csv.field_size_limit()
+    field_limit = sys.maxsize
+    try:
+        while True:
+            try:
+                csv.field_size_limit(field_limit)
+                break
+            except OverflowError:
+                field_limit //= 10
+        with open(path, encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream)
+            previous_line = 0
+            for fields in reader:
+                start = previous_line + 1
+                previous_line = reader.line_num
+                if fields:
+                    rows.append((start, fields))
+    finally:
+        csv.field_size_limit(previous_limit)
     return rows
+
+
+def _duckdb_path(path):
+    if os.name == "nt":
+        return glob.escape(PureWindowsPath(path).as_posix())
+    return path if "\\" in path else glob.escape(path)
+
+
+def _duckdb_read(path):
+    if os.name != "nt" and "\\" in path and any(char in path for char in "*?["):
+        with tempfile.TemporaryDirectory() as directory:
+            safe_path = os.path.join(directory, "source.csv")
+            shutil.copyfile(path, safe_path)
+            relation = duckdb.read_csv(safe_path)
+            return relation, relation.fetchall()
+    relation = duckdb.read_csv(_duckdb_path(path))
+    return relation, relation.fetchall()
 
 
 def inspect(path, all_cells=False):
@@ -139,8 +195,7 @@ def inspect(path, all_cells=False):
         structure["pandas"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("pandas read failed")
     try:
-        relation = duckdb.read_csv(path)
-        duck_rows = relation.fetchall()
+        relation, duck_rows = _duckdb_read(path)
         duck_types = [str(t) for t in relation.types]
         structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns))
     except Exception as exc:
@@ -183,7 +238,7 @@ def inspect(path, all_cells=False):
             line = raw[row_index][0] if raw else None
             text = raw[row_index][1][col_index] if raw and col_index < len(raw[row_index][1]) else None
             cell = {"row": row_index + 1, "line": line, "raw": text,
-                    "pandas": None if bool(pd.isna(a)) else repr(a), "duckdb": None if b is None else repr(b),
+                    "pandas": None if bool(pd.isna(a)) else _repr_value(a), "duckdb": None if b is None else _repr_value(b),
                     "pandas_py_type": type(a).__name__, "duckdb_py_type": type(b).__name__, "kind": kind}
             if entry["first"] is None:
                 entry["first"] = cell

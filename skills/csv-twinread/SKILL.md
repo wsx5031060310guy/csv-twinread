@@ -36,6 +36,7 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
    | 1 | Some columns differ. |
    | 2 | The engines could not be compared. Read `structure.problems` and the two `error` fields. |
    | 3 | File not found or bad arguments. |
+   | 4 | Output failed; the report was not written successfully. |
 
 3. For each column whose `kind` is `value` or `missing`, look at `first`:
    - `raw` is the text in the file.
