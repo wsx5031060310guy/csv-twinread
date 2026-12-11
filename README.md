@@ -56,9 +56,14 @@ The installed commands `twinread` and `csv-twinread` are equivalent. `uvx` uses 
 twinread data.csv             # one line per column that differs, with its first differing cell
 twinread data.csv --json --all # include every differing cell in each column's cells array
 twinread data.csv --json      # machine-readable report (for CI and coding agents)
+twinread --version            # print csv-twinread and its installed version
 ```
 
 Text reports always show only the first differing cell per column. `--all` affects JSON output only; it fills each column's `cells` array instead of leaving it `null`.
+
+`--help` lists the options and exit codes. Both installed command names print `csv-twinread <version>` for `--version`.
+
+The JSON report has `tool: "csv-twinread"` and `version` at the top level. The existing `versions.twinread` remains available. `libraries` lists pandas and DuckDB with `name`, `status` (`ok` or `error`), `version`, and `reason` (`null` when the read succeeded). `summary.columns` counts compared columns, `summary.differ` counts columns with a value or missing-value difference, and `summary.exit_code` records the command's comparison exit code. A structural problem can make the exit code 1 or 2 even when `summary.differ` is 0. JSON output remains one line.
 
 Each cell falls into one of four kinds:
 
@@ -80,8 +85,10 @@ Exit codes:
 | 0 | No `value` or `missing` columns. `type`-only differences still exit 0. |
 | 1 | At least one `value` or `missing` column, or column names differ. |
 | 2 | The engines cannot be compared: one failed to read the file, or the row or column counts differ. |
-| 3 | File not found or bad arguments. |
+| 3 | Input path is missing or not a regular file, a required Python package is missing, or arguments are invalid. |
 | 4 | The report could not be written to stdout. |
+
+Missing or invalid input paths use `twinread: error: cannot read PATH: REASON`. If pandas or DuckDB is missing, the command prints `twinread: error: PACKAGE is not installed` to stderr without a traceback.
 
 ## Fixing what it finds
 
