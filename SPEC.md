@@ -21,21 +21,21 @@
 
 ## 套件
 
-- PyPI 名稱：`csv-twinread`；匯入名稱 `twinread`；指令 `twinread`（`[project.scripts] twinread = "twinread.cli:main"`）。
-- `src/` 版面。執行期相依只有 `pandas>=2.2` 和 `duckdb>=1.1`，其餘只用標準函式庫。Python `>=3.10`。
+- PyPI 名稱：`csv-twinread`；匯入名稱 `twinread`；指令 `twinread` 和 `csv-twinread`（都指向 `twinread.cli:_entrypoint`）。
+- `src/` 版面。執行期相依只有 `pandas>=2.2` 和 `duckdb>=1.1`，其餘只用標準函式庫。Python `>=3.11`。
 - 用 uv 管理：`uv run pytest` 要能直接跑。開發用的 pytest 放在 `[dependency-groups] dev`。
 - `uv.lock` 要 commit。鎖檔解析出的版本必須是 pandas 3.1.2、duckdb 2.0.1（測試的預期結果就是用這兩個版本實測的）。
 - 檔案：
   - `src/twinread/core.py`：讀取、比對，產出報告資料結構。
   - `src/twinread/cli.py`：argparse、文字與 JSON 輸出、結束碼。
-  - `src/twinread/__init__.py`：版本號 `0.1.0`。
+  - `src/twinread/__init__.py`：從套件中繼資料讀取版本號（目前 `0.1.1`）。
 
 ## 演算法
 
 ### 1. 讀取
 
 1. 用 `pandas.read_csv(path)` 讀。例外要接住，記下 `type(e).__name__` 和訊息第一行，不讓程式中斷。
-2. 用 `duckdb.read_csv(path)` 讀，結果用 `.fetchall()` 取出 Python tuple；欄名用 `.columns`、型別用 `str(t) for t in .types`。例外同樣接住。
+2. 用 `duckdb.read_csv(path)` 讀；含 glob 字元的字面路徑先跳脫，POSIX 路徑含字面反斜線時依 DuckDB 的路徑行為傳入，Windows 分隔符則先轉成 `/` 再跳脫。結果用 `.fetchall()` 取出 Python tuple；欄名用 `.columns`、型別用 `str(t) for t in .types`。例外同樣接住。
 3. 原始文字：用標準函式庫 `csv.reader` 開檔（`encoding="utf-8-sig"`、`newline=""`），第一列是標題。
    - 遇到空列（`[]`）就跳過，但每一列（包括空列）都要用來推算行號。
    - 每筆資料的起始行號 ＝ 前一次 `reader.line_num` ＋ 1。多行引號欄位也照這個規則。
@@ -80,12 +80,12 @@
 6. 兩邊都是數字（int、float、Decimal，不含 bool）：用 Python 的精確比較 `a == b`。相等 → `type`，不相等 → `value`。
    - 例：`9007199254740993 == 9007199254740992.0` 為 False，所以是 `value`。這就是 pandas 精度流失的案例。
 7. 一邊是數字、另一邊是 str：
-   - 字串先 `strip()`，必須符合 `^[+-]?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$`（沒有前導零）。
+   - 字串先 `strip()`，必須符合 `^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`（沒有前導零，容許 `.5` 和 `1.`）。
    - 數字是 int 時，比較 `Decimal(s) == a`；數字是 float 時，比較 `Decimal(s) == Decimal(repr(a))`。
    - 符合格式且相等 → `type`；其他情況（例如 `"02134"` 對 `2134`）→ `value`。
-8. 一邊是 `datetime.date` 或 `datetime.datetime`、另一邊是 str：
+8. 一邊是 `datetime.date`、`datetime.datetime` 或 `datetime.time`、另一邊是 str：
    - 先試 `s == v.isoformat()`。
-   - 再試 `datetime.date.fromisoformat(s)` 或 `datetime.datetime.fromisoformat(s)`，看是否等於 `v`。
+   - 再試相應的 `fromisoformat(s)`，看是否等於 `v`；`time` 可接受未補零的小時，例如 `1:05`。
    - 任一成立 → `type`，否則 `value`。
    - pandas 的 Timestamp 先用 `.to_pydatetime()` 轉換。
 9. 其他情況：`str(a) == str(b)` → `type`，否則 `value`。
@@ -131,7 +131,7 @@ JSON（`--json`）的結構如下：
 ```json
 {
   "file": "tests/fixtures/edge.csv",
-  "versions": {"pandas": "3.1.2", "duckdb": "2.0.1", "python": "3.13.1", "twinread": "0.1.0"},
+  "versions": {"pandas": "3.1.2", "duckdb": "2.0.1", "python": "3.13.1", "twinread": "0.1.1"},
   "structure": {
     "blocking": false,
     "problems": [],
@@ -168,6 +168,7 @@ JSON（`--json`）的結構如下：
 | 1 | 有 `value`／`missing` 欄位，或有不擋比對的結構問題（例如欄名不同） |
 | 2 | 結構檢查擋住比對（任一引擎讀檔失敗、欄數不同、列數不同） |
 | 3 | 找不到檔案或參數錯誤 |
+| 4 | 報告無法寫到 stdout |
 
 ## 驗收：測試資料與預期結果（pandas 3.1.2、duckdb 2.0.1 實測）
 

@@ -5,6 +5,8 @@ import datetime as dt
 from decimal import Decimal, InvalidOperation
 import glob
 import numbers
+import os
+from pathlib import PureWindowsPath
 import platform
 import re
 import sys
@@ -33,7 +35,10 @@ def _plain(value):
 
 def _repr_value(value):
     if isinstance(value, dt.datetime) and value.utcoffset() is not None:
-        value = value.astimezone(dt.timezone.utc)
+        try:
+            value = value.astimezone(dt.timezone.utc)
+        except OverflowError:
+            value = value.replace(tzinfo=dt.timezone(value.utcoffset()))
     return repr(value)
 
 
@@ -79,10 +84,12 @@ def compare_cell(pandas_value, duckdb_value):
         if word == date.isoformat():
             return "type"
         try:
+            if isinstance(date, dt.time) and re.fullmatch(r"\d:\d{2}(?::\d{2}(?:\.\d+)?)?", word):
+                word = "0" + word
             parsed = (dt.datetime.fromisoformat(word) if isinstance(date, dt.datetime) else
                       dt.time.fromisoformat(word) if isinstance(date, dt.time) else dt.date.fromisoformat(word))
             if isinstance(date, dt.datetime) and date.utcoffset() is not None and parsed.utcoffset() is not None:
-                parsed, date = parsed.astimezone(dt.timezone.utc), date.astimezone(dt.timezone.utc)
+                return "type" if parsed - date == dt.timedelta(0) else "value"
             return "type" if parsed == date else "value"
         except ValueError:
             return "value"
@@ -121,22 +128,32 @@ def _category(name, engine):
 
 def _raw_rows(path):
     rows = []
+    previous_limit = csv.field_size_limit()
     field_limit = sys.maxsize
-    while True:
-        try:
-            csv.field_size_limit(field_limit)
-            break
-        except OverflowError:
-            field_limit //= 10
-    with open(path, encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream)
-        previous_line = 0
-        for fields in reader:
-            start = previous_line + 1
-            previous_line = reader.line_num
-            if fields:
-                rows.append((start, fields))
+    try:
+        while True:
+            try:
+                csv.field_size_limit(field_limit)
+                break
+            except OverflowError:
+                field_limit //= 10
+        with open(path, encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream)
+            previous_line = 0
+            for fields in reader:
+                start = previous_line + 1
+                previous_line = reader.line_num
+                if fields:
+                    rows.append((start, fields))
+    finally:
+        csv.field_size_limit(previous_limit)
     return rows
+
+
+def _duckdb_path(path):
+    if os.name == "nt":
+        return glob.escape(PureWindowsPath(path).as_posix())
+    return path if "\\" in path else glob.escape(path)
 
 
 def inspect(path, all_cells=False):
@@ -157,7 +174,7 @@ def inspect(path, all_cells=False):
         structure["pandas"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("pandas read failed")
     try:
-        relation = duckdb.read_csv(glob.escape(path))
+        relation = duckdb.read_csv(_duckdb_path(path))
         duck_rows = relation.fetchall()
         duck_types = [str(t) for t in relation.types]
         structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns))

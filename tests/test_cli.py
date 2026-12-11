@@ -1,4 +1,5 @@
 import json
+import io
 import os
 import subprocess
 import sys
@@ -53,6 +54,14 @@ def test_invalid_option_writes_usage_to_stderr_only():
     assert result.returncode == 3
     assert result.stdout == ""
     assert "usage: twinread" in result.stderr
+
+
+def test_help_explains_options_and_exit_codes():
+    result = run("--help")
+    assert result.returncode == 0
+    assert "CSV file to compare" in result.stdout
+    assert "every differing cell in --json output" in result.stdout
+    assert "Exit codes:" in result.stdout
 
 
 def test_duckdb_error_raised_only_at_fetch_is_a_read_failure(tmp_path):
@@ -128,3 +137,59 @@ def test_failed_stdout_flush_exits_four_without_shutdown_error():
                                 stderr=subprocess.PIPE, text=True)
     assert result.returncode == 4
     assert result.stderr.strip() == "twinread: output failed: OSError"
+
+
+def test_closed_stdout_reports_output_failure_without_traceback():
+    result = subprocess.run(["bash", "-c", 'twinread "$1" >&-', "_", "tests/fixtures/ok.csv"],
+                            capture_output=True, text=True)
+    assert result.returncode == 4
+    assert result.stderr.strip() == "twinread: output failed: AttributeError"
+
+
+def test_failed_stdout_and_stderr_still_exit_four():
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        result = subprocess.run(["twinread", "tests/fixtures/ok.csv"], stdout=write_fd, stderr=write_fd)
+    finally:
+        os.close(write_fd)
+    assert result.returncode == 4
+
+
+def test_main_keeps_callers_stdout_on_output_failure(monkeypatch):
+    from twinread.cli import main
+
+    class FailedOutput:
+        def write(self, value):
+            raise OSError("output unavailable")
+
+        def flush(self):
+            raise OSError("output unavailable")
+
+    output = FailedOutput()
+    monkeypatch.setattr(sys, "stdout", output)
+    assert main(["tests/fixtures/ok.csv"]) == 4
+    assert sys.stdout is output
+
+
+def test_main_keeps_callers_stdout_encoding_policy(monkeypatch):
+    from twinread.cli import main
+
+    output = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+    monkeypatch.setattr(sys, "stdout", output)
+    assert main(["tests/fixtures/ok.csv"]) == 0
+    assert sys.stdout is output
+    assert output.errors == "strict"
+    assert b"agree on every cell" in output.buffer.getvalue()
+
+
+def test_cli_json_timezone_display_is_utc(tmp_path):
+    path = tmp_path / "tz.csv"
+    path.write_text("id,ts\n1,2026-11-01T01:30:00-05:00\n2,2026-11-01T01:30:00\n")
+    result = subprocess.run(["twinread", str(path), "--json"], capture_output=True, text=True,
+                            env={**os.environ, "TZ": "Asia/Taipei"})
+    assert result.returncode == 1, result.stderr
+    report = json.loads(result.stdout)
+    first = report["columns"][1]["first"]
+    assert (first["row"], first["line"], first["raw"]) == (2, 3, "2026-11-01T01:30:00")
+    assert first["duckdb"] == "datetime.datetime(2026, 10, 31, 17, 30, tzinfo=datetime.timezone.utc)"

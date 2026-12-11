@@ -6,16 +6,24 @@ Use it before you move a pipeline from pandas to DuckDB (or back), or when a num
 
 ## Example
 
-[airport-codes.csv](https://github.com/datasets/airport-codes) has 86,502 airports. In the `continent` column, `NA` means North America. In `iso_country`, `NA` is Namibia.
+Download the [December 9, 2026 snapshot of airport-codes.csv](https://raw.githubusercontent.com/datasets/airport-codes/748579e7dc0d7783fb7f11c722ffa2e3c4f048f5/data/airport-codes.csv) for this example:
+
+```sh
+curl -fL --max-time 30 -o airport-codes.csv https://raw.githubusercontent.com/datasets/airport-codes/748579e7dc0d7783fb7f11c722ffa2e3c4f048f5/data/airport-codes.csv
+```
+
+This snapshot has 86,502 airport records. In the `continent` column, `NA` means North America. In `iso_country`, `NA` is Namibia. The [upstream dataset](https://github.com/datasets/airport-codes) changes regularly, so its latest numbers will differ.
 
 ```console
 $ twinread airport-codes.csv
-airport-codes.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.13, twinread 0.1.0
+airport-codes.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.13, twinread 0.1.1
 Rows: pandas 86502, DuckDB 86502; columns: pandas 13, DuckDB 13
 continent: str vs VARCHAR (missing); missing=39935, value=0; first row=1, line=2, raw='NA', pandas=None, DuckDB='NA'
 iso_country: str vs VARCHAR (missing); missing=303, value=0; first row=28451, line=28452, raw='NA', pandas=None, DuckDB='NA'
 elevation_ft: float64 vs BIGINT (type)
 ```
+
+This example exits **1** because it found `missing` differences. Python, pandas, and DuckDB versions in the first line reflect your environment; pandas 2.2 may show `object` where pandas 3.1 shows `str`.
 
 pandas reads every `NA` as a missing value. That drops North America from 39,935 airports and Namibia from 303 airports. DuckDB keeps the text. Neither engine raises an error.
 
@@ -40,13 +48,17 @@ uvx csv-twinread data.csv      # one-off run with the newest pandas and DuckDB
 
 It needs Python 3.11+, pandas 2.2+ and DuckDB 1.1+. Install it next to your code to test the exact pandas and DuckDB versions you use. `uvx` gives you the newest versions instead.
 
+The installed commands `twinread` and `csv-twinread` are equivalent. `uvx` uses the package name as its command.
+
 ## Usage
 
 ```sh
 twinread data.csv             # one line per column that differs, with its first differing cell
-twinread data.csv --all       # list every differing cell
+twinread data.csv --json --all # include every differing cell in each column's cells array
 twinread data.csv --json      # machine-readable report (for CI and coding agents)
 ```
+
+Text reports always show only the first differing cell per column. `--all` affects JSON output only; it fills each column's `cells` array instead of leaving it `null`.
 
 Each cell falls into one of four kinds:
 

@@ -173,3 +173,61 @@ def test_long_csv_field_keeps_raw_text_and_line(tmp_path):
     path.write_text("id,v\n1," + "x" * 200000 + "\n2,NA\n")
     column = inspect(path)["columns"][1]
     assert (column["first"]["row"], column["first"]["line"], column["first"]["raw"]) == (2, 3, "NA")
+
+
+@pytest.mark.parametrize("name,other", [
+    ("a\\*.csv", "a\\1.csv"),
+    ("a\\q?.csv", "a\\q1.csv"),
+    ("a\\[x].csv", "a\\x.csv"),
+])
+def test_duckdb_reads_literal_backslash_and_glob_filename(tmp_path, name, other):
+    (tmp_path / name).write_text("code,n\nNA,1\n")
+    (tmp_path / other).write_text("code,n\nUS,1\n")
+    report = inspect(tmp_path / name)
+    assert report["structure"]["blocking"] is False
+    code = report["columns"][0]
+    assert (code["kind"], code["missing_cells"], code["value_cells"]) == ("missing", 1, 0)
+    assert (code["first"]["raw"], code["first"]["duckdb"]) == ("NA", "'NA'")
+
+
+def test_windows_path_separator_does_not_disable_glob_escaping(monkeypatch):
+    from types import SimpleNamespace
+    import twinread.core as core
+
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"), raising=False)
+    assert hasattr(core, "_duckdb_path")
+    assert core._duckdb_path(r"C:\data\x*.csv") == "C:/data/x[*].csv"
+
+
+def test_unpadded_hour_is_same_time(tmp_path):
+    path = tmp_path / "time.csv"
+    path.write_text("id,t\n1,1:05\n2,2:07\n")
+    column = inspect(path)["columns"][1]
+    assert (column["pandas_type"], column["duckdb_type"], column["kind"]) == ("str", "TIME", "type")
+    assert (column["missing_cells"], column["value_cells"]) == (0, 0)
+
+
+def test_aware_datetime_at_year_boundary_does_not_overflow():
+    local = dt.datetime(1, 1, 1, 3, tzinfo=ZoneInfo("Asia/Taipei"))
+    assert compare_cell(local, "0001-01-01T03:00:00+08:00") == "value"
+
+
+def test_year_boundary_aware_datetime_display_does_not_overflow():
+    from twinread.core import _repr_value
+
+    local = dt.datetime(1, 1, 1, 3, tzinfo=ZoneInfo("Asia/Taipei"))
+    assert _repr_value(local).startswith("datetime.datetime(1, 1, 1, 3, 0, tzinfo=datetime.timezone(")
+
+
+def test_inspect_restores_csv_field_size_limit(tmp_path):
+    import csv
+
+    path = tmp_path / "long.csv"
+    path.write_text("id,v\n1," + "x" * 200000 + "\n2,NA\n")
+    before = csv.field_size_limit()
+    csv.field_size_limit(131072)
+    try:
+        assert inspect(path)["columns"][1]["first"]["raw"] == "NA"
+        assert csv.field_size_limit() == 131072
+    finally:
+        csv.field_size_limit(before)
