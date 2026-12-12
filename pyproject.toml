@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "csv-twinread"
-version = "0.2.0"
+version = "0.2.1"
 license = "MIT"
 description = "Compare pandas and DuckDB default CSV reads"
 readme = "README.md"

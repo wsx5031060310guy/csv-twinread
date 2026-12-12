@@ -16,7 +16,7 @@ This snapshot has 86,502 airport records. In the `continent` column, `NA` means 
 
 ```console
 $ twinread airport-codes.csv
-airport-codes.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.13, twinread 0.2.0
+airport-codes.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.13, twinread 0.2.1
 Rows: pandas 86502, DuckDB 86502; columns: pandas 13, DuckDB 13
 continent: str vs VARCHAR (missing); missing=39935, value=0; first row=1, line=2, raw='NA', pandas=None, DuckDB='NA'
 iso_country: str vs VARCHAR (missing); missing=303, value=0; first row=28451, line=28452, raw='NA', pandas=None, DuckDB='NA'
@@ -110,7 +110,19 @@ twinread itself only compares default reads. After you pin the types, check your
 
 [skills/csv-twinread/SKILL.md](https://github.com/wsx5031060310guy/csv-twinread/blob/main/skills/csv-twinread/SKILL.md) is an agent skill. Copy it to `~/.claude/skills/csv-twinread/` (Claude Code) or to your agent's skills folder. It tells the agent when to run `twinread --json` and how to read the report.
 
-## Limits (version 0.1)
+## Development
+
+Use Python 3.11 or newer and pip 25.1 or newer to install the development dependency group from `pyproject.toml`:
+
+```sh
+python -m pip install -e . --group dev
+python -m pip install pandas==3.1.2 duckdb==2.0.1
+python -m pytest
+```
+
+The test suite compares output from pandas 3.1.2 and DuckDB 2.0.1. There is no JavaScript parser or npm dependency in this repository.
+
+## Limits
 
 - It compares **default** reads only. It does not try your own `read_csv` arguments.
 - It reads the whole file into memory with both engines. An 8.8 MB file with 1.1 million cells takes about 2 seconds.

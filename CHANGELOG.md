@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.2.1] - 2026-12-12
+
+### Fixed
+
+- Run CLI tests through the active Python interpreter, so tests work without installed command scripts on `PATH`.
+- Include test modules and fixtures in the source distribution, so its unpacked contents can run the test suite.
+- Update the README example version and remove the stale version label from the limits heading.
+
+### Added
+
+- Document development dependency installation and the pytest command in the README.
+
+## [0.2.0] - 2026-12-12
+
+Changes since 0.1.1:
+
+- Add `--version`, plus `tool`, `version`, a `libraries` array, `summary.columns`, `summary.differ` and `summary.exit_code` to JSON reports. Existing fields are unchanged.
+- Read POSIX filenames that contain both a backslash and glob characters literally, so DuckDB can no longer pick up an adjacent file.
+- Keep value differences when a TIME string has precision beyond microseconds, and treat unpadded minute and second components as the same TIME value.
+- A file path the OS rejects (for example one containing a NUL byte or one that is too long) now exits 3 instead of raising a traceback; missing Python packages also exit 3 with a short error.
+- Standardize unreadable-file errors as `twinread: error: cannot read PATH: REASON` (exit code 3, unchanged).
+- Add property-based CLI tests.
