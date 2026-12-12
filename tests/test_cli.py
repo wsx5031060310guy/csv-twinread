@@ -9,7 +9,15 @@ import pytest
 
 
 def run(*args):
-    return subprocess.run(["twinread", *args], capture_output=True, text=True)
+    return subprocess.run([sys.executable, "-m", "twinread.cli", *args], capture_output=True, text=True)
+
+
+def test_cli_runs_without_installed_scripts_on_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    result = run("tests/fixtures/edge.csv", "--json")
+    assert result.returncode == 1, result.stderr
+    report = json.loads(result.stdout)
+    assert report["columns"][1]["first"]["raw"] == "02134"
 
 
 @pytest.mark.parametrize("name,code", [
@@ -65,7 +73,7 @@ def test_help_explains_options_and_exit_codes():
 
 
 def test_duckdb_error_raised_only_at_fetch_is_a_read_failure(tmp_path):
-    # DuckDB 只取樣前段就定型別；第 30001 列的 abc 要到 fetchall 才報錯
+    # DuckDB samples early rows; the bad value at row 30001 fails at fetchall.
     path = tmp_path / "late.csv"
     path.write_text("id,v\n" + "".join(f"{i},{i}\n" for i in range(1, 30001)) + "30001,abc\n")
     result = run(str(path), "--json")
@@ -75,9 +83,12 @@ def test_duckdb_error_raised_only_at_fetch_is_a_read_failure(tmp_path):
 
 
 def test_package_name_is_also_a_command():
-    # 讓 `uvx csv-twinread FILE` 可以直接跑（README 與 SKILL.md 都這樣寫）
-    result = subprocess.run(["csv-twinread", "tests/fixtures/ok.csv"], capture_output=True, text=True)
+    # Preserve both installed command aliases used by the README and skill.
+    result = subprocess.run([sys.executable, "-m", "tests.invoke_entrypoint",
+                             "csv-twinread", "tests/fixtures/ok.csv"],
+                            capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+    assert "pandas and DuckDB agree on every cell." in result.stdout
 
 
 def test_reported_version_matches_installed_package():
@@ -89,7 +100,7 @@ def test_reported_version_matches_installed_package():
 def test_dst_fallback_csv_exits_type_only_in_new_york(tmp_path):
     path = tmp_path / "tz.csv"
     path.write_text("id,ts\n1,2026-03-08T02:30:00-05:00\n2,2026-11-01T01:30:00-05:00\n3,2026-11-01T01:30:00-04:00\n4,2026-11-01T05:30:00Z\n")
-    result = subprocess.run(["twinread", str(path), "--json"], capture_output=True, text=True,
+    result = subprocess.run([sys.executable, "-m", "twinread.cli", str(path), "--json"], capture_output=True, text=True,
                             env={**os.environ, "TZ": "America/New_York"})
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
@@ -100,7 +111,7 @@ def test_dst_fallback_csv_exits_type_only_in_new_york(tmp_path):
 def test_output_under_restricted_encoding_keeps_result(tmp_path, encoding, json_output):
     path = tmp_path / "cjk.csv"
     path.write_text("名稱,值\n台北,NA\n")
-    args = ["twinread", str(path)] + (["--json"] if json_output else [])
+    args = [sys.executable, "-m", "twinread.cli", str(path)] + (["--json"] if json_output else [])
     result = subprocess.run(args, capture_output=True, env={**os.environ, "PYTHONIOENCODING": encoding})
     assert result.returncode == 1, result.stderr.decode(errors="replace")
     assert b"UnicodeEncodeError" not in result.stderr
@@ -132,15 +143,20 @@ def test_failed_stdout_uses_distinct_exit_code(tmp_path, monkeypatch):
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="requires /dev/full")
 def test_failed_stdout_flush_exits_four_without_shutdown_error():
     with open("/dev/full", "wb") as sink:
-        result = subprocess.run(["twinread", "tests/fixtures/ok.csv"], stdout=sink,
+        result = subprocess.run([sys.executable, "-m", "twinread.cli", "tests/fixtures/ok.csv"], stdout=sink,
                                 stderr=subprocess.PIPE, text=True)
     assert result.returncode == 4
     assert result.stderr.strip() == "twinread: output failed: OSError"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX file descriptors")
 def test_closed_stdout_reports_output_failure_without_traceback():
-    result = subprocess.run(["bash", "-c", 'twinread "$1" >&-', "_", "tests/fixtures/ok.csv"],
-                            capture_output=True, text=True)
+    def close_stdout():
+        os.close(1)
+
+    result = subprocess.run([sys.executable, "-m", "twinread.cli", "tests/fixtures/ok.csv"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            preexec_fn=close_stdout)
     assert result.returncode == 4
     assert result.stderr.strip() == "twinread: output failed: AttributeError"
 
@@ -149,7 +165,7 @@ def test_failed_stdout_and_stderr_still_exit_four():
     read_fd, write_fd = os.pipe()
     os.close(read_fd)
     try:
-        result = subprocess.run(["twinread", "tests/fixtures/ok.csv"], stdout=write_fd, stderr=write_fd)
+        result = subprocess.run([sys.executable, "-m", "twinread.cli", "tests/fixtures/ok.csv"], stdout=write_fd, stderr=write_fd)
     finally:
         os.close(write_fd)
     assert result.returncode == 4
@@ -185,7 +201,7 @@ def test_main_keeps_callers_stdout_encoding_policy(monkeypatch):
 def test_cli_json_timezone_display_is_utc(tmp_path):
     path = tmp_path / "tz.csv"
     path.write_text("id,ts\n1,2026-11-01T01:30:00-05:00\n2,2026-11-01T01:30:00\n")
-    result = subprocess.run(["twinread", str(path), "--json"], capture_output=True, text=True,
+    result = subprocess.run([sys.executable, "-m", "twinread.cli", str(path), "--json"], capture_output=True, text=True,
                             env={**os.environ, "TZ": "Asia/Taipei"})
     assert result.returncode == 1, result.stderr
     report = json.loads(result.stdout)

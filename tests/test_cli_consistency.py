@@ -9,12 +9,13 @@ import pytest
 
 
 def run(*args):
-    return subprocess.run(["twinread", *args], capture_output=True, text=True)
+    return subprocess.run([sys.executable, "-m", "twinread.cli", *args], capture_output=True, text=True)
 
 
 @pytest.mark.parametrize("command", ["twinread", "csv-twinread"])
 def test_version_flag_uses_package_name_and_installed_version(command):
-    result = subprocess.run([command, "--version"], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-m", "tests.invoke_entrypoint", command,
+                             "--version"], capture_output=True, text=True)
     assert result.returncode == 0
     assert result.stdout == f"csv-twinread {version('csv-twinread')}\n"
     assert result.stderr == ""
@@ -46,20 +47,8 @@ def test_json_adds_common_metadata_without_dropping_existing_fields(fixture, cod
 
 @pytest.mark.parametrize("missing", ["pandas", "duckdb"])
 def test_missing_required_dependency_is_usage_error_without_traceback(missing):
-    script = """
-import importlib.abc
-import runpy
-import sys
-blocked = sys.argv[1]
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == blocked or fullname.startswith(blocked + '.'):
-            raise ModuleNotFoundError('No module named ' + repr(blocked), name=blocked)
-sys.meta_path.insert(0, Block())
-sys.argv = ['twinread', 'tests/fixtures/ok.csv']
-runpy.run_module('twinread.cli', run_name='__main__')
-"""
-    result = subprocess.run([sys.executable, "-c", script, missing], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-m", "tests.blocked_import", missing],
+                            capture_output=True, text=True)
     assert result.returncode == 3
     assert result.stdout == ""
     assert result.stderr == f"twinread: error: {missing} is not installed\n"
