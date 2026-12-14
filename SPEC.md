@@ -1,132 +1,132 @@
-# csv-twinread 第一版規格（2026-12-10）
+# csv-twinread v1 Specification (2026-12-10)
 
-## 一句話
+## One-Liner
 
-同一份 CSV 交給 pandas 和 DuckDB，各用**預設設定**讀一次，指出哪些欄位兩邊讀出不同的值，並列出每欄第一筆差異：資料列、原始文字、兩邊讀出的值與型別。
+Pass the same CSV to pandas and DuckDB, read it once with each engine's **default settings**, identify which columns produce different values on the two sides, and list the first difference per column: data row, raw text, and the values and types read by both sides.
 
-使用者：正在把 pandas 流程搬到 DuckDB（或反過來）的工程師，以及替他們寫程式的 coding agent。
+Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the coding agents writing code for them.
 
-## 範圍
+## Scope
 
-**做：**
-- 指令 `twinread FILE`，選項 `--json`、`--all`。
-- 兩個引擎都只用預設值：`pandas.read_csv(path)` 和 `duckdb.read_csv(path)`，不傳任何參數。目的就是比較「預設行為」。
-- 輸出要寫上當次使用的 pandas、DuckDB、Python 版本。
+**In scope:**
+- Command `twinread FILE`, with options `--json` and `--all`.
+- Both engines use defaults only: `pandas.read_csv(path)` and `duckdb.read_csv(path)`, passing no arguments. The goal is specifically to compare "default behavior".
+- Output must include the pandas, DuckDB, and Python versions used for the run.
 
-**不做（第一版）：**
-- MCP server、自動修正讀檔參數、圖形介面、雲端服務。
-- 第三個引擎（polars 等）。
-- 「兩邊讀出一樣、但都跟原文不同」的檢查（例如兩邊都把 007 讀成 7）。之後再加。
-- 大檔案的分塊處理。第一版整份讀進記憶體，README 要寫明限制。
+**Out of scope (v1):**
+- MCP server, automatic fixing of read arguments, GUI, cloud service.
+- A third engine (polars, etc.).
+- Checking cases where "both sides read the same value, but both differ from the raw text" (for example, both sides reading 007 as 7). To be added later.
+- Chunked processing for large files. v1 loads the entire file into memory; the README must document this limitation.
 
-## 套件
+## Package
 
-- PyPI 名稱：`csv-twinread`；匯入名稱 `twinread`；指令 `twinread` 和 `csv-twinread`（都指向 `twinread.cli:_entrypoint`）。
-- `src/` 版面。執行期相依只有 `pandas>=2.2` 和 `duckdb>=1.1`，其餘只用標準函式庫。Python `>=3.11`。
-- 用 uv 管理：`uv run pytest` 要能直接跑。開發用的 pytest 放在 `[dependency-groups] dev`。
-- `uv.lock` 要 commit。鎖檔解析出的版本必須是 pandas 3.1.2、duckdb 2.0.1（測試的預期結果就是用這兩個版本實測的）。
-- 檔案：
-  - `src/twinread/core.py`：讀取、比對，產出報告資料結構。
-  - `src/twinread/cli.py`：argparse、文字與 JSON 輸出、結束碼。
-  - `src/twinread/__init__.py`：從套件中繼資料讀取版本號（目前 `0.1.1`）。
+- PyPI name: `csv-twinread`; import name `twinread`; commands `twinread` and `csv-twinread` (both pointing to `twinread.cli:_entrypoint`).
+- `src/` layout. Runtime dependencies are only `pandas>=2.2` and `duckdb>=1.1`; everything else uses only the standard library. Python `>=3.11`.
+- Managed with uv: `uv run pytest` must run out of the box. Put development pytest under `[dependency-groups] dev`.
+- Commit `uv.lock`. The versions resolved in the lockfile must be pandas 3.1.2 and duckdb 2.0.1 (the expected test results were measured directly with these two versions).
+- Files:
+  - `src/twinread/core.py`: reading, comparison, and generating the report data structure.
+  - `src/twinread/cli.py`: argparse, text and JSON output, exit codes.
+  - `src/twinread/__init__.py`: reads the version number from package metadata (currently `0.1.1`).
 
-## 演算法
+## Algorithm
 
-### 1. 讀取
+### 1. Reading
 
-1. 用 `pandas.read_csv(path)` 讀。例外要接住，記下 `type(e).__name__` 和訊息第一行，不讓程式中斷。
-2. 用 `duckdb.read_csv(path)` 讀；含 glob 字元的字面路徑先跳脫。POSIX 路徑同時含字面反斜線與 glob 字元時，先複製到暫存的安全檔名，再交給 DuckDB，以免讀到另一個檔案；Windows 分隔符則先轉成 `/` 再跳脫。結果用 `.fetchall()` 取出 Python tuple；欄名用 `.columns`、型別用 `str(t) for t in .types`。例外同樣接住。
-3. 原始文字：用標準函式庫 `csv.reader` 開檔（`encoding="utf-8-sig"`、`newline=""`），第一列是標題。
-   - 遇到空列（`[]`）就跳過，但每一列（包括空列）都要用來推算行號。
-   - 每筆資料的起始行號 ＝ 前一次 `reader.line_num` ＋ 1。多行引號欄位也照這個規則。
-   - 讀檔失敗（例如解碼錯誤），或原始資料列數跟引擎列數對不上時，原始文字一律給 `None`，不要硬對。
+1. Read with `pandas.read_csv(path)`. Catch exceptions, record `type(e).__name__` and the first line of the message, and do not abort the program.
+2. Read with `duckdb.read_csv(path)`; escape literal paths containing glob characters first. When a POSIX path contains both a literal backslash and glob characters, copy it to a temporary safe filename before passing it to DuckDB so it does not read a different file; for Windows separators, convert them to `/` before escaping. Fetch results as Python tuples with `.fetchall()`; get column names from `.columns` and types via `str(t) for t in .types`. Catch exceptions in the same way.
+3. Raw text: open the file with the standard library `csv.reader` (`encoding="utf-8-sig"`, `newline=""`); the first row is the header.
+   - Skip empty rows (`[]`), but every row (including empty rows) must be used to compute line numbers.
+   - The starting line number of each data record = previous `reader.line_num` + 1. Multi-line quoted fields follow the same rule.
+   - If reading fails (for example, a decoding error) or the raw data row count does not match the engine row count, set raw text to `None` everywhere; do not force alignment.
 
-### 2. 結構檢查（擋住就不做逐格比對）
+### 2. Structure Check (Skips Cell-by-Cell Comparison When Blocking)
 
-以下情況要列進 `structure.problems`，並把 `structure.blocking` 設為 true：
-- 任一引擎讀檔失敗。
-- 兩邊欄數不同。
-- 兩邊列數不同。
+The following cases must be added to `structure.problems` and set `structure.blocking` to true:
+- Either engine fails to read the file.
+- The two sides have different column counts.
+- The two sides have different row counts.
 
-以下情況只列問題、**不擋**比對：
-- 欄數相同但欄名不同，例如重複欄名時 pandas 改成 `a.1`、DuckDB 改成 `a_1`。之後一律**依位置**對齊欄位。
+The following case only records a problem and **does not block** comparison:
+- The column counts match but column names differ, for example duplicate column names renamed by pandas to `a.1` and by DuckDB to `a_1`. Columns are always aligned **by position** thereafter.
 
-### 3. 逐格比對
+### 3. Cell-by-Cell Comparison
 
-把每一格分成四種結果：
+Classify each cell into one of four outcomes:
 
-| 結果 | 意思 |
+| Outcome | Meaning |
 |---|---|
-| `equal` | 相同 |
-| `type` | 值相同、只有型別不同 |
-| `missing` | 一邊是缺值、另一邊不是 |
-| `value` | 兩邊都有值，但值不同 |
+| `equal` | Identical |
+| `type` | Same value, only the type differs |
+| `missing` | Missing on one side, present on the other |
+| `value` | Present on both sides, but values differ |
 
-先把 numpy 純量轉成 Python 物件（有 `.item()` 就呼叫）。
+Convert numpy scalars to Python objects first (call `.item()` if available).
 
-**缺值判斷：**
-- pandas 端：`pandas.isna(x)` 為真就算缺值。
-- DuckDB 端：只有 `x is None` 算缺值。DuckDB 的 `float('nan')` 不算缺值，它在 SQL 裡跟 NULL 是不同的東西。
+**Missing-value detection:**
+- pandas side: considered missing if `pandas.isna(x)` is true.
+- DuckDB side: only `x is None` is considered missing. DuckDB's `float('nan')` is not considered missing; in SQL it is distinct from NULL.
 
-**判斷規則（依序檢查，第一條成立就停）：**
-1. 兩邊都缺值 → `equal`。
-2. 只有一邊缺值 → `missing`。
-3. 型別相同且 `a == b` → `equal`。
-4. 一邊是 bool、另一邊是 str：
-   - 字串 `strip().lower()` 屬於 `{"true","t","yes","y","1"}`，對到 True → `type`。
-   - 字串屬於 `{"false","f","no","n","0"}`，對到 False → `type`。
-   - 其他 → `value`。
-5. 一邊是 bool、另一邊是數字：`int(bool) == 數字` → `type`，否則 `value`。
-6. 兩邊都是數字（int、float、Decimal，不含 bool）：用 Python 的精確比較 `a == b`。相等 → `type`，不相等 → `value`。
-   - 例：`9007199254740993 == 9007199254740992.0` 為 False，所以是 `value`。這就是 pandas 精度流失的案例。
-7. 一邊是數字、另一邊是 str：
-   - 字串先 `strip()`，必須符合 `^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`（沒有前導零，容許 `.5` 和 `1.`）。
-   - 數字是 int 時，比較 `Decimal(s) == a`；數字是 float 時，比較 `Decimal(s) == Decimal(repr(a))`。
-   - 符合格式且相等 → `type`；其他情況（例如 `"02134"` 對 `2134`）→ `value`。
-8. 一邊是 `datetime.date`、`datetime.datetime` 或 `datetime.time`、另一邊是 str：
-   - 先試 `s == v.isoformat()`。
-   - 再試相應的 `fromisoformat(s)`，看是否等於 `v`；`time` 可接受未補零的小時、分或秒，例如 `1:05`、`10:5:7`。超過微秒的非零小數秒若被截斷，判為 `value`。
-   - 任一成立 → `type`，否則 `value`。
-   - pandas 的 Timestamp 先用 `.to_pydatetime()` 轉換。
-9. 其他情況：`str(a) == str(b)` → `type`，否則 `value`。
+**Classification rules (check in order, stop at the first match):**
+1. Both sides missing → `equal`.
+2. Only one side missing → `missing`.
+3. Same type and `a == b` → `equal`.
+4. One side is bool and the other is str:
+   - String `strip().lower()` is in `{"true","t","yes","y","1"}` and paired with True → `type`.
+   - String is in `{"false","f","no","n","0"}` and paired with False → `type`.
+   - Otherwise → `value`.
+5. One side is bool and the other is a number: `int(bool) == number` → `type`, otherwise `value`.
+6. Both sides are numbers (int, float, Decimal, excluding bool): use Python exact comparison `a == b`. Equal → `type`, not equal → `value`.
+   - Example: `9007199254740993 == 9007199254740992.0` is False, so it is `value`. This is the case of pandas precision loss.
+7. One side is a number and the other is str:
+   - Call `strip()` on the string first; it must match `^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$` (no leading zeros; `.5` and `1.` are allowed).
+   - When the number is int, compare `Decimal(s) == a`; when the number is float, compare `Decimal(s) == Decimal(repr(a))`.
+   - Matches format and is equal → `type`; otherwise (for example, `"02134"` vs. `2134`) → `value`.
+8. One side is `datetime.date`, `datetime.datetime`, or `datetime.time` and the other is str:
+   - First try `s == v.isoformat()`.
+   - Then try the corresponding `fromisoformat(s)` and check whether it equals `v`; `time` accepts unpadded hours, minutes, or seconds, such as `1:05` or `10:5:7`. If non-zero fractional seconds beyond microseconds are truncated, classify as `value`.
+   - If either holds → `type`, otherwise `value`.
+   - Convert pandas Timestamp with `.to_pydatetime()` first.
+9. All other cases: `str(a) == str(b)` → `type`, otherwise `value`.
 
-### 4. 欄位彙總
+### 4. Column Summary
 
-每一欄要輸出：
-- `pandas_type`：`str(dtype)`。
-- `duckdb_type`：DuckDB 型別字串。
-- `missing_cells`、`value_cells`：各種結果的格數。
-- `first`：第一個 `missing` 或 `value` 的儲存格，沒有就是 `null`。
+For each column, output:
+- `pandas_type`: `str(dtype)`.
+- `duckdb_type`: DuckDB type string.
+- `missing_cells`, `value_cells`: cell counts for each outcome.
+- `first`: the first `missing` or `value` cell, or `null` if none.
 
-`first` 的欄位：
-- `row`：資料列序號，從 1 開始，不含標題。
-- `line`：該筆資料在檔案中的起始行號。
-- `raw`：原始文字或 `null`。
-- `pandas`、`duckdb`：值用 `repr` 產生的字串；帶時區的 datetime 先轉成 UTC 再產生字串；缺值寫成 `null`。
-- `pandas_py_type`、`duckdb_py_type`：Python 型別名稱。
-- `kind`：`missing` 或 `value`。
+Fields of `first`:
+- `row`: 1-based data row index, excluding the header.
+- `line`: starting line number of that record in the file.
+- `raw`: raw text or `null`.
+- `pandas`, `duckdb`: string produced by `repr` of the value; timezone-aware datetimes are converted to UTC before formatting; missing values are written as `null`.
+- `pandas_py_type`, `duckdb_py_type`: Python type name.
+- `kind`: `missing` or `value`.
 
-欄位的 `kind` 依序判斷：
-1. `value_cells > 0` → `"value"`。
-2. 否則 `missing_cells > 0` → `"missing"`。
-3. 否則兩邊型別「類別」不同 → `"type"`。
-4. 否則 → `"equal"`。
+A column's `kind` is determined in order:
+1. `value_cells > 0` → `"value"`.
+2. Otherwise, `missing_cells > 0` → `"missing"`.
+3. Otherwise, the two sides have different type "categories" → `"type"`.
+4. Otherwise → `"equal"`.
 
-型別類別對照：
+Type category mapping:
 
-| 類別 | pandas dtype | DuckDB 型別 |
+| Category | pandas dtype | DuckDB type |
 |---|---|---|
-| `int` | int* | TINYINT、SMALLINT、INTEGER、BIGINT、HUGEINT、U* |
-| `float` | float* | FLOAT、DOUBLE、DECIMAL(...) |
-| `str` | object、str、string | VARCHAR |
-| `bool` | bool、boolean | BOOLEAN |
+| `int` | int* | TINYINT, SMALLINT, INTEGER, BIGINT, HUGEINT, U* |
+| `float` | float* | FLOAT, DOUBLE, DECIMAL(...) |
+| `str` | object, str, string | VARCHAR |
+| `bool` | bool, boolean | BOOLEAN |
 | `date` | — | DATE |
 | `datetime` | datetime64* | TIMESTAMP* |
-| `other` | 其他 | 其他 |
+| `other` | other | other |
 
-### 5. 輸出與結束碼
+### 5. Output and Exit Codes
 
-JSON（`--json`）的結構如下：
+The JSON (`--json`) structure is as follows:
 
 ```json
 {
@@ -148,73 +148,73 @@ JSON（`--json`）的結構如下：
 }
 ```
 
-- `columns` 列出所有欄位，包含 equal 的欄位。
-- 加 `--all` 時，每欄的 `cells` 列出所有 `missing` 和 `value` 儲存格，格式同 `first`；沒加時 `cells` 為 `null`。
+- `columns` lists all columns, including equal columns.
+- When `--all` is passed, each column's `cells` lists all `missing` and `value` cells in the same format as `first`; otherwise `cells` is `null`.
 
-**文字輸出（預設）：**
-- 第一行：檔名與三個版本號。
-- 第二行：兩邊的列數與欄數。
-- 接著列出值不同的欄位（`value`／`missing`），每欄一行：欄名、兩邊型別、差異格數、第一筆的列號、行號、原文、兩邊的值。
-- 再列只有型別不同的欄位。
-- 結構問題要放在最前面。
-- 兩邊完全一致時印一行 `pandas and DuckDB agree on every cell.`
-- 文字輸出用英文（公開工具）。
+**Text output (default):**
+- First line: filename and the three version numbers.
+- Second line: row count and column count for both sides.
+- Next, list columns with differing values (`value`/`missing`), one line per column: column name, both types, count of differing cells, and the first difference's row number, line number, raw text, and both values.
+- Then list columns where only the type differs.
+- Structure problems must be placed at the very top.
+- When both sides match completely, print a single line: `pandas and DuckDB agree on every cell.`
+- Text output is in English (public tool).
 
-**結束碼：**
+**Exit codes:**
 
-| 碼 | 情況 |
+| Code | Condition |
 |---|---|
-| 0 | 沒有 `value`／`missing` 欄位，也沒有結構問題。只有型別不同仍算 0 |
-| 1 | 有 `value`／`missing` 欄位，或有不擋比對的結構問題（例如欄名不同） |
-| 2 | 結構檢查擋住比對（任一引擎讀檔失敗、欄數不同、列數不同） |
-| 3 | 找不到檔案或參數錯誤 |
-| 4 | 報告無法寫到 stdout |
+| 0 | No `value`/`missing` columns and no structure problems. Type-only differences still exit with 0 |
+| 1 | One or more `value`/`missing` columns, or non-blocking structure problems (for example, differing column names) |
+| 2 | Structure check blocks comparison (either engine failed to read, differing column counts, or differing row counts) |
+| 3 | File not found or invalid arguments |
+| 4 | Report cannot be written to stdout |
 
-## 驗收：測試資料與預期結果（pandas 3.1.2、duckdb 2.0.1 實測）
+## Acceptance: Test Fixtures and Expected Results (Measured with pandas 3.1.2, duckdb 2.0.1)
 
-測試資料在 `tests/fixtures/`。測試要逐欄核對下表，不能只看結束碼。
+Test fixtures live in `tests/fixtures/`. Tests must verify the table below column by column, not just the exit code.
 
-**`edge.csv` → 結束碼 1：**
+**`edge.csv` → exit code 1:**
 
-| 欄位 | kind | missing_cells | value_cells | first（row, line, raw） |
+| Column | kind | missing_cells | value_cells | first (row, line, raw) |
 |---|---|---:|---:|---|
 | id | equal | 0 | 0 | — |
-| zip | value | 0 | 2 | 1, 2, `02134`（pandas 2134，DuckDB '02134'）。10001、94105 那兩格是 `type` |
-| code | value | 0 | 3 | 1, 2, `007`。`100` 那格是 `type` |
+| zip | value | 0 | 2 | 1, 2, `02134` (pandas 2134, DuckDB '02134'). The two cells 10001 and 94105 are `type` |
+| code | value | 0 | 3 | 1, 2, `007`. The `100` cell is `type` |
 | status | missing | 3 | 0 | 1, 2, `NA` |
-| amount | equal | 0 | 0 | —（float64 對 DOUBLE；空白格兩邊都缺值） |
-| big_id | value | 0 | 3 | 1, 2, `9007199254740993`（pandas 9007199254740992.0）。第 3 列兩邊都缺值 |
-| when_iso | type | 0 | 0 | —（str 對 DATE） |
+| amount | equal | 0 | 0 | — (float64 vs. DOUBLE; blank cells are missing on both sides) |
+| big_id | value | 0 | 3 | 1, 2, `9007199254740993` (pandas 9007199254740992.0). Row 3 is missing on both sides |
+| when_iso | type | 0 | 0 | — (str vs. DATE) |
 | when_us | equal | 0 | 0 | — |
 | flag | equal | 0 | 0 | — |
-| yn | type | 0 | 0 | —（str 對 BOOLEAN；yes→True 算 `type`） |
-| name | equal | 0 | 0 | —（前後空白兩邊都保留） |
-| note | missing | 2 | 0 | 2, 3, `N/A`。第 3 列兩邊都缺值；第 4 列是 `nan` |
+| yn | type | 0 | 0 | — (str vs. BOOLEAN; yes→True counts as `type`) |
+| name | equal | 0 | 0 | — (leading/trailing whitespace is preserved on both sides) |
+| note | missing | 2 | 0 | 2, 3, `N/A`. Row 3 is missing on both sides; row 4 is `nan` |
 
-summary：`value_columns` 3、`missing_columns` 2、`type_columns` 2、`equal_columns` 5。
+summary: `value_columns` 3, `missing_columns` 2, `type_columns` 2, `equal_columns` 5.
 
-**其他測試資料：**
+**Other test fixtures:**
 
-| 檔案 | 結束碼 | 重點 |
+| File | Exit code | Key points |
 |---|---:|---|
-| `blank_diff.csv` | 1 | 欄 b 是 missing，first 為 row 2、line 4、raw `NA`（空列要算進行號） |
-| `blank.csv` | 0 | 兩邊都跳過空列 |
-| `bom.csv` | 0 | 欄名是 `a`，不是 `﻿a` |
-| `multiline.csv` | 0 | 多行引號欄位 |
-| `ok.csv` | 0 | 文字輸出包含 `agree on every cell` |
-| `dup.csv` | 1 | 欄名不同（`a.1` 對 `a_1`），列進 problems、不擋比對；所有欄 equal |
-| `semi.csv` | 2 | 欄數不同（pandas 1 欄、DuckDB 2 欄） |
-| `ragged.csv` | 2 | pandas 讀檔失敗（ParserError），error 欄位有值 |
+| `blank_diff.csv` | 1 | Column b is missing, first is row 2, line 4, raw `NA` (blank lines must count toward line numbers) |
+| `blank.csv` | 0 | Both sides skip blank lines |
+| `bom.csv` | 0 | Column name is `a`, not `﻿a` |
+| `multiline.csv` | 0 | Multi-line quoted fields |
+| `ok.csv` | 0 | Text output contains `agree on every cell` |
+| `dup.csv` | 1 | Differing column names (`a.1` vs. `a_1`), listed in problems, does not block comparison; all columns equal |
+| `semi.csv` | 2 | Differing column counts (pandas 1 column, DuckDB 2 columns) |
+| `ragged.csv` | 2 | pandas read failure (ParserError), error field is populated |
 
-另外還要測：
-- 比對函式的單元測試：上面九條規則各至少一個案例，包含 DuckDB 端的 `float('nan')` 對 pandas 缺值要判為 `missing`。
-- 指令層的測試：用 subprocess 跑 `twinread`，檢查文字輸出和 `--json`；檔案不存在時結束碼是 3。
-- 每個測試要先確認自己會失敗：把對應規則改壞時測試要變紅。
+Also test:
+- Unit tests for the comparison function: at least one case for each of the nine rules above, including DuckDB's `float('nan')` vs. a pandas missing value being classified as `missing`.
+- CLI-level tests: run `twinread` via subprocess, check text output and `--json`; exit code is 3 when the file does not exist.
+- Verify that every test fails first: breaking the corresponding rule must make the test turn red.
 
-## 之後（不在第一版）
+## Later (Not in v1)
 
-- MCP 包裝。
-- 「兩邊都跟原文不同」的檢查。
-- polars。
-- 大檔分塊。
-- 提示建議用哪個讀檔參數修正，例如 `dtype={"zip": str}`、`keep_default_na=False`、`all_varchar=true`。
+- MCP wrapper.
+- Checking where "both sides differ from the raw text".
+- polars.
+- Chunking for large files.
+- Hints suggesting which read arguments to use to fix issues, such as `dtype={"zip": str}`, `keep_default_na=False`, `all_varchar=true`.
