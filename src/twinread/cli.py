@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -13,6 +14,11 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
         self.exit(3, f"{self.prog}: error: {message}\n")
+
+
+def _one_line(name):
+    """Escape line breaks, control characters and BOMs so a column stays on one readable line."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]", lambda match: ascii(match[0])[1:-1], name)
 
 
 def _text(report):
@@ -30,7 +36,7 @@ def _text(report):
         for column in report["columns"]:
             if column["kind"] != kind:
                 continue
-            line = f"{column['pandas_name']}: {column['pandas_type']} vs {column['duckdb_type']} ({kind})"
+            line = f"{_one_line(column['pandas_name'])}: {column['pandas_type']} vs {column['duckdb_type']} ({kind})"
             if kind != "type":
                 first = column["first"]
                 line += (f"; missing={column['missing_cells']}, value={column['value_cells']}; "

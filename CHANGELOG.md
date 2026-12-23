@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Keep each column on one line in text reports when its header contains a line break, and show leftover byte order marks and control characters as escapes. JSON reports are unchanged.
+
 ## [0.2.1] - 2026-12-12
 
 ### Fixed
