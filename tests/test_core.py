@@ -252,3 +252,16 @@ def test_inspect_restores_csv_field_size_limit(tmp_path):
         assert csv.field_size_limit() == 131072
     finally:
         csv.field_size_limit(before)
+
+
+@pytest.mark.parametrize("bom", ["", "\ufeff"], ids=["no-bom", "bom"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_bom_quotes_and_newlines_keep_raw_text_and_line(tmp_path, bom, newline):
+    path = tmp_path / "quoted.csv"
+    text = bom + 'id,"no\nte",code\n1,"a\n\n""b"", c",x\n\n2,"NA",007\n3,"""\n""",NA\n'
+    path.write_bytes(text.replace("\n", newline).encode("utf-8"))
+    report = inspect(path, all_cells=True)
+    assert report["structure"]["problems"] == []
+    assert report["structure"]["pandas"]["columns"] == ["id", f"no{newline}te", "code"]
+    assert [[(cell["row"], cell["line"], cell["raw"], cell["kind"]) for cell in column["cells"]]
+            for column in report["columns"]] == [[], [(2, 7, "NA", "missing")], [(3, 8, "NA", "missing")]]

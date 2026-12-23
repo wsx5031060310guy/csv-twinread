@@ -208,3 +208,36 @@ def test_cli_json_timezone_display_is_utc(tmp_path):
     first = report["columns"][1]["first"]
     assert (first["row"], first["line"], first["raw"]) == (2, 3, "2026-11-01T01:30:00")
     assert first["duckdb"] == "datetime.datetime(2026, 10, 31, 17, 30, tzinfo=datetime.timezone.utc)"
+
+
+BOM = b"\xef\xbb\xbf"
+
+
+@pytest.mark.parametrize("payload,name,line", [
+    (BOM + b'id,"no\nte"\n1,"x ""y"""\n2,NA\n', r"no\nte", 4),
+    (BOM + b'id,"no\r\nte"\r\n1,"x\r\ny"\r\n2,NA\r\n', r"no\r\nte", 5),
+    (b'id,"say ""hi""\n\nthere"\n1,x\n2,NA\n', r'say "hi"\n\nthere', 5),
+    (BOM + BOM + b'note,id\n"x\n""y""",1\nNA,2\n', r"\ufeffnote", 4),
+], ids=["bom-newline", "bom-crlf", "escaped-quote-newline", "leftover-bom"])
+def test_text_report_keeps_each_column_on_one_visible_line(tmp_path, payload, name, line):
+    path = tmp_path / "header.csv"
+    path.write_bytes(payload)
+    result = run(str(path))
+    assert result.returncode == 1
+    lines = result.stdout.splitlines()
+    assert len(lines) == 3
+    assert lines[2].startswith(f"{name}: str vs VARCHAR (missing); missing=1, value=0; first row=2, line={line}, raw='NA'")
+
+
+def test_json_report_keeps_exact_header_with_newline_and_quotes(tmp_path):
+    path = tmp_path / "header.csv"
+    path.write_bytes(BOM + b'id,"say ""hi""\nthere"\n1,x\n2,NA\n')
+    result = run(str(path), "--json")
+    column = json.loads(result.stdout)["columns"][1]
+    assert column["pandas_name"] == column["duckdb_name"] == 'say "hi"\nthere'
+
+
+def test_text_report_leaves_printable_header_unchanged(tmp_path):
+    path = tmp_path / "header.csv"
+    path.write_text('id,"姓　名 ""a\\n"""\n1,x\n2,NA\n', encoding="utf-8")
+    assert run(str(path)).stdout.splitlines()[2].startswith('姓　名 "a\\n": str vs VARCHAR (missing)')
