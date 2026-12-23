@@ -83,8 +83,8 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | No `value` or `missing` columns. `type`-only differences still exit 0. |
-| 1 | At least one `value` or `missing` column, or column names differ. |
-| 2 | The engines cannot be compared: one failed to read the file, or the row or column counts differ. |
+| 1 | At least one `value` or `missing` column, column names differ, or pandas used extra leading fields as its index. |
+| 2 | The engines cannot be compared: one failed to read the file, or the row or column counts differ. The report names mixed line endings, blank lines, or rows of uneven length when they are the likely cause. |
 | 3 | Input path is missing or not a regular file, a required Python package is missing, or arguments are invalid. |
 | 4 | The report could not be written to stdout. |
 

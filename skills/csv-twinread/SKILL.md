@@ -33,7 +33,7 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
    | Code | Meaning |
    |---|---|
    | 0 | The engines agree on every value. `type`-only differences are allowed. |
-   | 1 | Some columns differ. |
+   | 1 | Some columns differ, or `structure.problems` is not empty (for example, pandas shifted its columns because rows are longer than the header). |
    | 2 | The engines could not be compared. Read `structure.problems` and the two `error` fields. |
    | 3 | File not found or bad arguments. |
    | 4 | Output failed; the report was not written successfully. |

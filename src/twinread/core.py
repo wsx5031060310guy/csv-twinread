@@ -1,5 +1,6 @@
 """Compare the two engines' unmodified CSV reads."""
 
+from collections import Counter
 import csv
 import datetime as dt
 from decimal import Decimal, InvalidOperation
@@ -137,7 +138,15 @@ def _category(name, engine):
 
 
 def _raw_rows(path):
+    """Return (start line, fields, line ending) per record; blank lines have no fields."""
     rows = []
+    last_line = ""
+
+    def lines(stream):
+        nonlocal last_line
+        for last_line in stream:
+            yield last_line
+
     previous_limit = csv.field_size_limit()
     field_limit = sys.maxsize
     try:
@@ -148,16 +157,51 @@ def _raw_rows(path):
             except OverflowError:
                 field_limit //= 10
         with open(path, encoding="utf-8-sig", newline="") as stream:
-            reader = csv.reader(stream)
+            reader = csv.reader(lines(stream))
             previous_line = 0
             for fields in reader:
                 start = previous_line + 1
                 previous_line = reader.line_num
-                if fields:
-                    rows.append((start, fields))
+                ending = last_line[len(last_line.rstrip("\r\n")):]
+                rows.append((start, fields, "\r\n" if ending.endswith("\r\n") else ending[-1:]))
     finally:
         csv.field_size_limit(previous_limit)
     return rows
+
+
+def _index_fields(rows):
+    """Count the leading fields pandas takes as its index: the first data row's surplus over the header.
+
+    The index itself cannot tell: pandas turns labels such as 0, 1, 2 into the same RangeIndex it uses by default.
+    """
+    widths = [len(fields) for _, fields, _ in rows if len(fields) > 1 or "".join(fields).strip() or fields == [""]]
+    return max(widths[1] - widths[0], 0) if len(widths) > 1 else 0
+
+
+def _blocking_causes(rows, structure):
+    """Name the line ending, blank line or field count problems behind a blocked comparison."""
+    causes = []
+    records = [row for row in rows if row[1]]
+    if structure["duckdb"]["error"]:
+        endings = Counter(row[2] for row in rows)
+        found = [f"{endings[ending]} {name}" for ending, name in (("\r\n", "CRLF"), ("\n", "LF"), ("\r", "CR")) if endings[ending]]
+        if len(found) > 1:
+            causes.append("mixed line endings: " + ", ".join(found))
+    if not records:
+        return causes
+    header_line, header, _ = records[0]
+    if "column counts differ" in structure["problems"]:
+        for word, uneven in (("fewer", [row for row in records if len(row[1]) < len(header)]),
+                             ("more", [row for row in records if len(row[1]) > len(header)])):
+            if uneven:
+                causes.append(f"rows with {word} fields than the header: {len(uneven)}, first at line {uneven[0][0]} "
+                              f"({len(uneven[0][1])} instead of {len(header)})")
+    elif "row counts differ" in structure["problems"] and len(header) == 1:
+        blank = [row[0] for row in rows if not row[1] and row[0] > header_line]
+        if blank:
+            causes.append(f"blank lines: {len(blank)}, first at line {blank[0]}; "
+                          "DuckDB reads each as a NULL row in a one-column file")
+    return causes
 
 
 def _duckdb_path(path):
@@ -189,6 +233,10 @@ def inspect(path, all_cells=False):
     structure = report["structure"]
     frame = relation = None
     try:
+        raw_rows = _raw_rows(path)
+    except (OSError, UnicodeError, csv.Error):
+        raw_rows = []
+    try:
         frame = pd.read_csv(path)
         structure["pandas"].update(rows=len(frame), columns=list(frame.columns))
     except Exception as exc:
@@ -204,6 +252,7 @@ def inspect(path, all_cells=False):
         relation = None  # read_csv 是延後執行，錯誤可能到 fetchall 才出現
     if frame is None or relation is None:
         structure["blocking"] = True
+        structure["problems"] += _blocking_causes(raw_rows, structure)
         return report
     if len(frame.columns) != len(relation.columns):
         structure["problems"].append("column counts differ")
@@ -211,18 +260,18 @@ def inspect(path, all_cells=False):
     if len(frame) != len(duck_rows):
         structure["problems"].append("row counts differ")
         structure["blocking"] = True
+    shift = _index_fields(raw_rows)
+    if shift:
+        structure["problems"].append(f"pandas used the first {shift} field(s) of each row as its index, shifting its columns")
     if structure["blocking"]:
+        structure["problems"] += _blocking_causes(raw_rows, structure)
         return report
     if list(frame.columns) != list(relation.columns):
         structure["problems"].append("column names differ")
 
-    raw = None
-    try:
-        raw = _raw_rows(path)[1:]
-        if len(raw) != len(frame):
-            raw = None
-    except (OSError, UnicodeError, csv.Error):
-        pass
+    raw = [row for row in raw_rows if row[1]][1:]
+    if len(raw) != len(frame):
+        raw = None
 
     for col_index, (p_name, d_name) in enumerate(zip(frame.columns, relation.columns)):
         p_type, d_type = str(frame.dtypes.iloc[col_index]), duck_types[col_index]

@@ -51,6 +51,13 @@ The following cases must be added to `structure.problems` and set `structure.blo
 The following case only records a problem and **does not block** comparison:
 - The column counts match but column names differ, for example duplicate column names renamed by pandas to `a.1` and by DuckDB to `a_1`. Columns are always aligned **by position** thereafter.
 
+pandas using leading fields as its index is also recorded and does not block by itself: when the first data row has more fields than the header, pandas takes the surplus leading fields as its index, so its columns are shifted.
+
+When the comparison is blocked, append the cause found in the raw text, if any:
+- DuckDB failed and line endings outside quoted fields are mixed: the count of each ending.
+- Column counts differ: the number of rows with fewer or more fields than the header, and the first such line.
+- Only row counts differ, in a one-column file: the number of blank lines and the first one (DuckDB reads each as a NULL row).
+
 ### 3. Cell-by-Cell Comparison
 
 Classify each cell into one of four outcomes:
