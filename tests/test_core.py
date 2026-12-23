@@ -265,3 +265,91 @@ def test_bom_quotes_and_newlines_keep_raw_text_and_line(tmp_path, bom, newline):
     assert report["structure"]["pandas"]["columns"] == ["id", f"no{newline}te", "code"]
     assert [[(cell["row"], cell["line"], cell["raw"], cell["kind"]) for cell in column["cells"]]
             for column in report["columns"]] == [[], [(2, 7, "NA", "missing")], [(3, 8, "NA", "missing")]]
+
+
+INDEX_PROBLEM = "pandas used the first {} field(s) of each row as its index, shifting its columns"
+MIXED_LINE_ENDINGS = {
+    "crlf-header": (b"a,b\r\n1,x\n2,NA\r\n3,y\n", "mixed line endings: 2 CRLF, 2 LF"),
+    "lf-header": (b"a,b\n1,x\r\n2,NA\n3,y\r\n", "mixed line endings: 2 CRLF, 2 LF"),
+    "quoted-newline-not-counted": (b'a,b\r\n1,"x\ny"\r\n2,NA\n', "mixed line endings: 2 CRLF, 1 LF"),
+    "only-in-blank-tail": (b"a,b\r\n1,x\r\n2,NA\r\n\n\n", "mixed line endings: 3 CRLF, 2 LF"),
+}
+
+
+@pytest.mark.parametrize("payload,note", MIXED_LINE_ENDINGS.values(), ids=MIXED_LINE_ENDINGS)
+def test_mixed_line_endings_are_named_when_duckdb_fails(tmp_path, payload, note):
+    path = tmp_path / "mixed.csv"
+    path.write_bytes(payload)
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (True, ["DuckDB read failed", note])
+    assert structure["pandas"]["error"] is None
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("lines,blank,first", [
+    ([b"a", b"x", b"NA", b"", b"", b""], 3, 4),
+    ([b"a", b'"x', b'y"', b"NA", b"", b""], 2, 5),
+    ([b"a", b"x", b"", b"NA", b""], 2, 3),
+], ids=["tail", "after-quoted-newline", "middle-and-tail"])
+def test_blank_lines_are_named_when_duckdb_counts_them_as_rows(tmp_path, newline, lines, blank, first):
+    path = tmp_path / "tail.csv"
+    path.write_bytes(newline.join(lines) + newline)
+    structure = inspect(path)["structure"]
+    assert structure["blocking"] is True
+    assert structure["duckdb"]["rows"] - structure["pandas"]["rows"] == blank
+    assert structure["problems"] == ["row counts differ", f"blank lines: {blank}, first at line {first}; DuckDB reads each as a NULL row in a one-column file"]
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_blank_tail_of_multi_column_file_is_still_compared(tmp_path, newline):
+    path = tmp_path / "tail.csv"
+    path.write_bytes(newline.join([b"a,b", b"1,x", b"2,NA", b"", b"", b""]))
+    report = inspect(path)
+    assert report["structure"]["problems"] == []
+    first = report["columns"][1]["first"]
+    assert (first["row"], first["line"], first["raw"], first["kind"]) == (2, 3, "NA", "missing")
+
+
+@pytest.mark.parametrize("payload,notes", [
+    (b"a,b,c\n1,x,NA\n2,y\n3\n", ["rows with fewer fields than the header: 2, first at line 3 (2 instead of 3)"]),
+    (b"a,b,c\r\n1,NA\r\n2,y,z\r\n", ["rows with fewer fields than the header: 1, first at line 2 (2 instead of 3)"]),
+    (b"a,b\n1,NA,3\n2,y\n", [INDEX_PROBLEM.format(1), "rows with more fields than the header: 1, first at line 2 (3 instead of 2)"]),
+], ids=["fewer", "fewer-first-row", "more-first-row"])
+def test_ragged_rows_are_located(tmp_path, payload, notes):
+    path = tmp_path / "ragged.csv"
+    path.write_bytes(payload)
+    structure = inspect(path)["structure"]
+    assert structure["blocking"] is True
+    assert structure["problems"] == ["column counts differ", *notes]
+
+
+def test_longer_later_row_keeps_pandas_error_location(tmp_path):
+    path = tmp_path / "ragged.csv"
+    path.write_bytes(b"a,b\r\n1,NA\r\n2,y,z\r\n")
+    structure = inspect(path)["structure"]
+    assert structure["problems"] == ["pandas read failed"]
+    assert "Expected 2 fields in line 3, saw 3" in structure["pandas"]["error"]
+
+
+@pytest.mark.parametrize("payload,kinds", [
+    (b"a,b\n1,1,\n2,2,\n", ["equal", "missing"]),
+    (b"a,b\n0,0,\n1,1,\n", ["equal", "missing"]),
+    (b"a,b\n,,\n,,\n", ["type", "type"]),
+    (b"a,b\r\n1,NA,\r\n2,y,\r\n\r\n", ["value", "missing"]),
+], ids=["same-values", "default-looking-index", "all-blank", "crlf-tail"])
+def test_extra_trailing_field_reports_shifted_pandas_columns(tmp_path, payload, kinds):
+    path = tmp_path / "long.csv"
+    path.write_bytes(payload)
+    report = inspect(path)
+    assert report["structure"]["blocking"] is False
+    assert report["structure"]["problems"] == [INDEX_PROBLEM.format(1)]
+    assert [column["kind"] for column in report["columns"]] == kinds
+
+
+def test_two_extra_fields_report_shift_and_column_counts(tmp_path):
+    path = tmp_path / "long.csv"
+    path.write_bytes(b"a,b\n1,NA,3,4\n2,y,4,5\n")
+    structure = inspect(path)["structure"]
+    assert structure["problems"] == [
+        "column counts differ", INDEX_PROBLEM.format(2),
+        "rows with more fields than the header: 2, first at line 2 (4 instead of 2)"]

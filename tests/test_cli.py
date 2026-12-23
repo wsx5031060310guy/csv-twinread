@@ -241,3 +241,20 @@ def test_text_report_leaves_printable_header_unchanged(tmp_path):
     path = tmp_path / "header.csv"
     path.write_text('id,"姓　名 ""a\\n"""\n1,x\n2,NA\n', encoding="utf-8")
     assert run(str(path)).stdout.splitlines()[2].startswith('姓　名 "a\\n": str vs VARCHAR (missing)')
+
+
+def test_all_blank_rows_longer_than_header_do_not_report_agreement(tmp_path):
+    path = tmp_path / "long.csv"
+    path.write_bytes(b"a,b\n,,\n,,\n")
+    result = run(str(path))
+    assert result.returncode == 1, result.stderr
+    assert "agree on every cell" not in result.stdout
+    assert "Structure: pandas used the first 1 field(s) of each row as its index" in result.stdout
+
+
+def test_text_report_names_mixed_line_endings(tmp_path):
+    path = tmp_path / "mixed.csv"
+    path.write_bytes(b"a,b\r\n1,x\n2,NA\r\n")
+    result = run(str(path))
+    assert result.returncode == 2, result.stderr
+    assert "Structure: mixed line endings: 2 CRLF, 1 LF" in result.stdout.splitlines()

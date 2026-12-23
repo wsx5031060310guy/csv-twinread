@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Report a structure problem (exit code 1 instead of a possible 0) when rows have more fields than the header and pandas silently uses the first fields as its index, which shifts its columns.
+- When a comparison is blocked, say why in `structure.problems`: mixed line endings, blank lines that DuckDB reads as rows in a one-column file, or the first row with fewer or more fields than the header.
 - Keep each column on one line in text reports when its header contains a line break, and show leftover byte order marks and control characters as escapes. JSON reports are unchanged.
 
 ## [0.2.1] - 2026-12-12
