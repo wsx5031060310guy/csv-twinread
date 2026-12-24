@@ -434,3 +434,78 @@ def test_numeric_header_read_as_data_is_named(tmp_path, payload, line):
     assert structure["duckdb"]["rows"] == structure["pandas"]["rows"] + 1
     assert structure["blocking"] is True
     assert structure["problems"] == ["row counts differ", f"DuckDB found no header and read line {line} as data"]
+
+
+SPACES_HEADER = "line {} holds only spaces or tabs: pandas skips it, DuckDB reads it as the header"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("text,line", [
+    ("  \na,b\n1,NA\n2,x\n", 3),
+    ("\n \t\n  \na,b\n1,NA\n2,x\n", 5),
+], ids=["one", "several"])
+def test_whitespace_line_before_header_keeps_raw_text_and_line(tmp_path, newline, text, line):
+    path = tmp_path / "spaces.csv"
+    path.write_bytes(text.replace("\n", newline).encode())
+    report = inspect(path)
+    assert report["structure"]["problems"] == []
+    first = report["columns"][1]["first"]
+    assert (first["row"], first["line"], first["raw"], first["kind"]) == (1, line, "NA", "missing")
+
+
+@pytest.mark.parametrize("text,problems", [
+    ("  \nx\nNA\n", ["row counts differ", SPACES_HEADER.format(1)]),
+    ("\n\t\nx\nNA\n", ["row counts differ", SPACES_HEADER.format(2)]),
+    ("  \na,b,c\n1,2\n", ["column counts differ", "row counts differ", SPACES_HEADER.format(1),
+                          "rows with fewer fields than the header: 1, first at line 3 (2 instead of 3)"]),
+    ("  \n1,2\n3,4\n", ["row counts differ", "DuckDB found no header and read line 2 as data"]),
+    ("  \na,b\n1,NA,3\n2,y,4\n", ["column counts differ", INDEX_PROBLEM.format(1),
+                                  "rows with more fields than the header: 2, first at line 3 (3 instead of 2)"]),
+], ids=["one-column", "after-blank", "ragged", "numeric-header", "index"])
+def test_whitespace_line_before_header_is_not_blamed_on_other_lines(tmp_path, text, problems):
+    path = tmp_path / "spaces.csv"
+    path.write_bytes(text.encode())
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (True, problems)
+
+
+@pytest.mark.parametrize("text,problems", [
+    ("\n1\n2\n", ["DuckDB found no header and read line 2 as data"]),
+    ("\n\n1\n2\n3\n", ["DuckDB found no header and read line 3 as data"]),
+    ("\n1\n\n2\n", ["DuckDB found no header and read line 2 as data",
+                     "blank lines: 1, first at line 3; DuckDB reads each as a NULL row in a one-column file"]),
+    ("  \n1\n2\n", [SPACES_HEADER.format(1)]),
+], ids=["one-empty", "two-empty", "blank-between-rows", "spaces"])
+def test_empty_line_before_numeric_column_is_not_called_the_header(tmp_path, text, problems):
+    path = tmp_path / "numbers.csv"
+    path.write_bytes(text.encode())
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (True, ["row counts differ", *problems])
+
+
+def test_quoted_whitespace_header_is_a_column_name(tmp_path):
+    path = tmp_path / "spaces.csv"
+    path.write_bytes(b'"  "\nx\nNA\n')
+    report = inspect(path)
+    assert report["structure"]["problems"] == ["column names differ"]
+    first = report["columns"][0]["first"]
+    assert (first["row"], first["line"], first["raw"]) == (2, 3, "NA")
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("text,line", [
+    ('a,b\n1,x\n2,"y', 3),
+    ('a,b\n1,x\n2,"y\n', 3),
+    ('a,b\n\n1,"x\ny"\n2,"z\n3,w\n', 5),
+    ('a,b\n1,"x""\n', 2),
+    ('a,"b\n1,x\n', 1),
+    ('a;b\n1;x\n"2;y\n', 3),
+], ids=["no-newline", "last-row", "swallows-rows", "escaped-quote", "header", "other-delimiter"])
+def test_unclosed_quote_is_located(tmp_path, newline, text, line):
+    path = tmp_path / "quote.csv"
+    path.write_bytes(text.replace("\n", newline).encode())
+    report = inspect(path)
+    assert report["structure"]["blocking"] is True
+    assert report["structure"]["problems"] == [
+        "pandas read failed", f"unclosed quote: the record starting at line {line} runs to the end of the file"]
+    assert report["columns"] == []
