@@ -137,7 +137,7 @@ def _category(name, engine):
     return "other"
 
 
-def _raw_rows(path):
+def _raw_rows(path, skipinitialspace=False):
     """Return (start line, fields, line ending) per record; blank lines have no fields."""
     rows = []
     last_line = ""
@@ -157,7 +157,7 @@ def _raw_rows(path):
             except OverflowError:
                 field_limit //= 10
         with open(path, encoding="utf-8-sig", newline="") as stream:
-            reader = csv.reader(lines(stream))
+            reader = csv.reader(lines(stream), skipinitialspace=skipinitialspace)
             previous_line = 0
             for fields in reader:
                 start = previous_line + 1
@@ -178,8 +178,37 @@ def _index_fields(rows):
     return max(widths[1] - widths[0], 0) if len(widths) > 1 else 0
 
 
-def _blocking_causes(rows, structure):
-    """Name the line ending, blank line or field count problems behind a blocked comparison."""
+def _spaced_quote_line(path, rows, structure):
+    """Return the first line whose fields split differently once spaces before an opening quote are skipped.
+
+    Only when that reading has exactly DuckDB's rows and columns, so a stray quote is not blamed.
+    """
+    spaced = _raw_rows(path, skipinitialspace=True)
+    duckdb_side = structure["duckdb"]
+    records = [fields for _, fields, _ in spaced if fields]
+    if len(records) != duckdb_side["rows"] + 1 or any(len(fields) != len(duckdb_side["columns"]) for fields in records):
+        return None
+
+    def shape(rows):
+        following = [row[0] for row in rows[1:]] + [None]
+        return [(start, len(fields), end) for (start, fields, _), end in zip(rows, following)]
+
+    return next((plain[0] for plain, skipped in zip(shape(rows), shape(spaced)) if plain != skipped), None)
+
+
+def _add_spaced_quotes(path, rows, structure):
+    line = _spaced_quote_line(path, rows, structure)
+    if line is not None:
+        structure["problems"].append("spaces before an opening quote: pandas does not treat the field as quoted, "
+                                     f"DuckDB does; first at line {line}")
+    return line is not None
+
+
+def _blocking_causes(rows, structure, resplit, header_found):
+    """Name the line ending, blank line, header or field count problems behind a blocked comparison.
+
+    resplit: DuckDB split the fields by other rules, so field counts of the comma-separated rows explain nothing.
+    """
     causes = []
     records = [row for row in rows if row[1]]
     if structure["duckdb"]["error"]:
@@ -190,6 +219,10 @@ def _blocking_causes(rows, structure):
     if not records:
         return causes
     header_line, header, _ = records[0]
+    if "row counts differ" in structure["problems"] and not header_found:
+        causes.append(f"DuckDB found no header and read line {header_line} as data")
+    if resplit:
+        return causes
     if "column counts differ" in structure["problems"]:
         for word, uneven in (("fewer", [row for row in records if len(row[1]) < len(header)]),
                              ("more", [row for row in records if len(row[1]) > len(header)])):
@@ -215,10 +248,19 @@ def _duckdb_read(path):
         with tempfile.TemporaryDirectory() as directory:
             safe_path = os.path.join(directory, "source.csv")
             shutil.copyfile(path, safe_path)
-            relation = duckdb.read_csv(safe_path)
-            return relation, relation.fetchall()
-    relation = duckdb.read_csv(_duckdb_path(path))
-    return relation, relation.fetchall()
+            return _duckdb_read_pattern(safe_path)
+    return _duckdb_read_pattern(_duckdb_path(path))
+
+
+def _duckdb_read_pattern(pattern):
+    """Return the relation, its rows, and the delimiter and header DuckDB detected."""
+    relation = duckdb.read_csv(pattern)
+    rows = relation.fetchall()
+    try:
+        delimiter, header_found = duckdb.execute("SELECT Delimiter, HasHeader FROM sniff_csv(?)", [pattern]).fetchall()[0]
+    except duckdb.Error:
+        delimiter, header_found = None, True
+    return relation, rows, delimiter if len(relation.columns) > 1 else None, header_found
 
 
 def inspect(path, all_cells=False):
@@ -226,12 +268,13 @@ def inspect(path, all_cells=False):
     report = {
         "file": path,
         "versions": {"pandas": pd.__version__, "duckdb": duckdb.__version__, "python": platform.python_version(), "twinread": __version__},
-        "structure": {"blocking": False, "problems": [], "pandas": {"rows": None, "columns": [], "error": None}, "duckdb": {"rows": None, "columns": [], "error": None}},
+        "structure": {"blocking": False, "problems": [], "pandas": {"rows": None, "columns": [], "error": None}, "duckdb": {"rows": None, "columns": [], "error": None, "delimiter": None}},
         "columns": [],
         "summary": {"value_columns": 0, "missing_columns": 0, "type_columns": 0, "equal_columns": 0},
     }
     structure = report["structure"]
     frame = relation = None
+    header_found = True
     try:
         raw_rows = _raw_rows(path)
     except (OSError, UnicodeError, csv.Error):
@@ -242,20 +285,28 @@ def inspect(path, all_cells=False):
     except Exception as exc:
         structure["pandas"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("pandas read failed")
+        if isinstance(exc, pd.errors.EmptyDataError):
+            structure["problems"].append("the file has no header and no data rows")
     try:
-        relation, duck_rows = _duckdb_read(path)
+        relation, duck_rows, delimiter, header_found = _duckdb_read(path)
         duck_types = [str(t) for t in relation.types]
-        structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns))
+        structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns), delimiter=delimiter)
     except Exception as exc:
         structure["duckdb"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("DuckDB read failed")
         relation = None  # read_csv 是延後執行，錯誤可能到 fetchall 才出現
+    other_delimiter = structure["duckdb"]["delimiter"] not in {None, ","}
     if frame is None or relation is None:
         structure["blocking"] = True
-        structure["problems"] += _blocking_causes(raw_rows, structure)
+        if raw_rows and relation is not None and not other_delimiter:
+            _add_spaced_quotes(path, raw_rows, structure)
+        structure["problems"] += _blocking_causes(raw_rows, structure, other_delimiter, header_found)
         return report
     if len(frame.columns) != len(relation.columns):
         structure["problems"].append("column counts differ")
+        structure["blocking"] = True
+    elif other_delimiter:
+        structure["problems"].append("delimiters differ")
         structure["blocking"] = True
     if len(frame) != len(duck_rows):
         structure["problems"].append("row counts differ")
@@ -263,8 +314,11 @@ def inspect(path, all_cells=False):
     shift = _index_fields(raw_rows)
     if shift:
         structure["problems"].append(f"pandas used the first {shift} field(s) of each row as its index, shifting its columns")
+    spaced_quotes = False
+    if raw_rows and (structure["blocking"] or shift) and not other_delimiter:
+        spaced_quotes = _add_spaced_quotes(path, raw_rows, structure)
     if structure["blocking"]:
-        structure["problems"] += _blocking_causes(raw_rows, structure)
+        structure["problems"] += _blocking_causes(raw_rows, structure, other_delimiter or spaced_quotes, header_found)
         return report
     if list(frame.columns) != list(relation.columns):
         structure["problems"].append("column names differ")
