@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Say that a file has no header and no data rows when it is empty, and that DuckDB read the header as data when it found no header.
 - Keep line numbers and raw text when lines of only spaces or tabs come before the header, stop blaming the wrong lines for such files, and say when DuckDB reads such a line as the header.
 - Say where the unclosed record starts when pandas reaches the end of the file inside a quoted field.
+- Name backslashes before a quote (`\"`) when DuckDB reads them as escaped quotes and pandas does not, instead of leaving the split unexplained or calling the quote unclosed.
+- Say when pandas drops the empty first field of a row after a blank line in a file with CR line endings, which shifts that row's values.
+- Name spaces before an opening quote also when DuckDB found no header.
 - List the columns whose names differ in the text report, for example duplicate or whitespace-only header names, and quote names that start or end with whitespace.
 
 ## [0.2.1] - 2026-12-12
