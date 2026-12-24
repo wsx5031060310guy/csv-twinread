@@ -276,3 +276,19 @@ def test_text_report_names_delimiter_and_empty_file(tmp_path, payload, line):
 def test_text_report_does_not_mention_the_shared_delimiter():
     assert "split fields" not in run("tests/fixtures/edge.csv").stdout
     assert "split fields" not in run("tests/fixtures/ragged.csv").stdout
+
+
+@pytest.mark.parametrize("payload,names,column", [
+    (b"id,name,id\n1,a,x\n2,b,NA\n", ["column 3 is 'id.1' in pandas, 'id_1' in DuckDB"], "id.1"),
+    (b"id,name,ID\n1,a,x\n2,b,NA\n", ["column 3 is 'ID' in pandas, 'ID_1' in DuckDB"], "ID"),
+    (b"  ,name,  \n1,a,x\n2,b,NA\n", ["column 1 is '  ' in pandas, 'column0' in DuckDB",
+                                      "column 3 is '  .1' in pandas, 'column2' in DuckDB"], "'  .1'"),
+], ids=["duplicate", "duplicate-ignoring-case", "whitespace"])
+def test_text_report_names_columns_the_engines_renamed(tmp_path, payload, names, column):
+    path = tmp_path / "header.csv"
+    path.write_bytes(payload)
+    result = run(str(path))
+    assert result.returncode == 1, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[1:-2] == ["Structure: column names differ", *(f"Structure: {name}" for name in names)]
+    assert lines[-1].startswith(f"{column}: str vs VARCHAR (missing); missing=1, value=0; first row=2, line=3, raw='NA'")

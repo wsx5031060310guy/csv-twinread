@@ -17,7 +17,12 @@ class Parser(argparse.ArgumentParser):
 
 
 def _one_line(name):
-    """Escape line breaks, control characters and BOMs so a column stays on one readable line."""
+    """Escape line breaks, control characters and BOMs so a column stays on one readable line.
+
+    Quote names that start or end with whitespace, which would otherwise be invisible.
+    """
+    if name != name.strip():
+        return repr(name)
     return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]", lambda match: ascii(match[0])[1:-1], name)
 
 
@@ -34,6 +39,10 @@ def _text(report):
         if structure[engine]["error"]:
             lines.append(f"{engine}: {structure[engine]['error']}")
     p, d = structure["pandas"], structure["duckdb"]
+    if "column names differ" in structure["problems"]:
+        for position, (p_name, d_name) in enumerate(zip(p["columns"], d["columns"]), 1):
+            if p_name != d_name:
+                lines.append(f"Structure: column {position} is {p_name!r} in pandas, {d_name!r} in DuckDB")
     lines.append(f"Rows: pandas {p['rows']}, DuckDB {d['rows']}; columns: pandas {len(p['columns'])}, DuckDB {len(d['columns'])}")
     for kind in ("value", "missing", "type"):
         for column in report["columns"]:
