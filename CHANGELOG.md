@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Name backslashes before a quote (`\"`) when DuckDB reads them as escaped quotes and pandas does not, instead of leaving the split unexplained or calling the quote unclosed.
 - Say when pandas drops the empty first field of a row after a blank line in a file with CR line endings, which shifts that row's values.
 - Name spaces before an opening quote also when DuckDB found no header.
+- Say when pandas skips lines of only spaces or tabs that DuckDB reads as rows in a one-column file, including a file with only a header.
+- In files with CR line endings, name the field pandas dropped after a blank line also when pandas then fails, instead of saying the file has no header, and stop reporting an index shift when pandas skipped that row entirely.
 - List the columns whose names differ in the text report, for example duplicate or whitespace-only header names, and quote names that start or end with whitespace.
 
 ## [0.2.1] - 2026-12-12
