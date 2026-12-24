@@ -60,6 +60,10 @@ When pandas reports an empty file (0 bytes, only a byte order mark, or only blan
 
 When the comparison is blocked, or pandas used leading fields as its index, look for spaces before an opening quote (`1, "x,y"`): DuckDB treats the field as quoted, pandas does not. Report the first such line only if skipping those spaces gives exactly DuckDB's row and column counts.
 
+In the same cases, if DuckDB detected a backslash as its escape character, look for a backslash before a quote (`"x\"y,z"`): DuckDB reads an escaped quote, pandas ends the quoted field there. The same count condition applies. Once either quote rule is named, uneven field counts and an unclosed quote are not reported as causes.
+
+In files with CR line endings, pandas drops the empty first field of a row that starts with a comma right after a blank line, which shifts that row to the left. Record the number of such rows and the first line; this does not block by itself.
+
 When the comparison is blocked, append the cause found in the raw text, if any:
 - pandas reached the end of the file inside a quoted field: the line where the unclosed record starts.
 - DuckDB failed and line endings outside quoted fields are mixed: the count of each ending.

@@ -509,3 +509,71 @@ def test_unclosed_quote_is_located(tmp_path, newline, text, line):
     assert report["structure"]["problems"] == [
         "pandas read failed", f"unclosed quote: the record starting at line {line} runs to the end of the file"]
     assert report["columns"] == []
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+def test_spaces_around_quotes_are_named_when_duckdb_finds_no_header(tmp_path, newline):
+    path = tmp_path / "spaced.csv"
+    path.write_bytes('1, "x,y" \n2, "z,w" \n'.replace("\n", newline).encode())
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (True, [
+        "column counts differ", "row counts differ", SPACED_QUOTE.format(1),
+        "DuckDB found no header and read line 1 as data"])
+
+
+DROPPED_FIELD = ("blank line before a row that starts with a comma: with CR line endings pandas drops the empty "
+                 "first field, DuckDB keeps it; rows: {}, first at line {}")
+
+
+@pytest.mark.parametrize("text,blocking,problems", [
+    ("a,b,c\r\r,x,NA\r1,2,3\r\r,y,z\r", False, [DROPPED_FIELD.format(2, 3)]),
+    ("a,b\r1,x\r\r,\r2,y\r", True, ["row counts differ", DROPPED_FIELD.format(1, 4)]),
+    ("\r,b\r1,x\r", True, ["column counts differ", "row counts differ", INDEX_PROBLEM.format(1),
+                           DROPPED_FIELD.format(1, 2), "DuckDB found no header and read line 2 as data"]),
+    ("a,b\r\r,x,y\r", True, ["column counts differ", DROPPED_FIELD.format(1, 3),
+                             "rows with more fields than the header: 1, first at line 3 (3 instead of 2)"]),
+], ids=["shifted-values", "row-lost", "header", "no-index"])
+def test_field_dropped_after_blank_cr_line_is_named(tmp_path, text, blocking, problems):
+    path = tmp_path / "cr.csv"
+    path.write_bytes(text.encode())
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (blocking, problems)
+
+
+@pytest.mark.parametrize("text", [
+    "a,b\r1,x\r\r2,y\r", 'a,b\r\r"",x\r', "a,b\r\r ,x\r", 'a,b\r"p\r\r,q",x\r', "a,b\r,x\r",
+    "a,b\n\n,x\n", "a,b\r\n\r\n,x\r\n",
+], ids=["value", "quoted-empty", "space", "inside-quotes", "no-blank", "lf", "crlf"])
+def test_kept_first_field_is_not_called_dropped(tmp_path, text):
+    path = tmp_path / "cr.csv"
+    path.write_bytes(text.encode())
+    report = inspect(path)
+    assert report["structure"]["problems"] == []
+    assert [column["value_cells"] + column["missing_cells"] for column in report["columns"]] == [0, 0]
+
+
+ESCAPED_QUOTE = "backslash before a quote: DuckDB reads it as an escaped quote, pandas ends the field there; first at line {}"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,blocking,problems", [
+    ('a,b\n1,"x\\"y,z"\n2,NA\n', False, [INDEX_PROBLEM.format(1), ESCAPED_QUOTE.format(2)]),
+    ('a,b\n1,z\n\n2,"say \\"hi, you\\""\n3,NA\n', True, ["pandas read failed", ESCAPED_QUOTE.format(4)]),
+    ('a,b\n1,z\n2,"x\\""\n3,NA\n', True, ["pandas read failed", ESCAPED_QUOTE.format(3)]),
+    ('a,b\n1,"x\\"\ny"\n2,NA\n', True, ["row counts differ", ESCAPED_QUOTE.format(2)]),
+    ('a,"b\\"c,d"\n1,2\n', True, ["column counts differ", ESCAPED_QUOTE.format(1)]),
+    ('a,b\nC:\\,z\n"C:\\\\","x\\"y,z"\n', True, ["pandas read failed", ESCAPED_QUOTE.format(3)]),
+], ids=["comma-first-row", "comma-later-row", "not-unclosed", "line-break", "header", "other-backslashes"])
+def test_backslash_before_quote_is_named(tmp_path, newline, text, blocking, problems):
+    path = tmp_path / "escaped.csv"
+    path.write_bytes(text.replace("\n", newline).encode())
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (blocking, problems)
+
+
+def test_field_ending_in_backslash_is_not_called_an_escape(tmp_path):
+    path = tmp_path / "paths.csv"
+    path.write_bytes(b'a,b\n"C:\\dir\\",NA\n"D:\\",x\n')
+    report = inspect(path)
+    assert report["structure"]["problems"] == []
+    assert [column["kind"] for column in report["columns"]] == ["equal", "missing"]
