@@ -35,11 +35,11 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
    | 0 | The engines agree on every value. `type`-only differences are allowed. |
    | 1 | Some columns differ, or `structure.problems` is not empty (for example, pandas shifted its columns because rows are longer than the header). |
    | 2 | The engines could not be compared. Read `structure.problems` and the two `error` fields. |
-   | 3 | File not found or bad arguments. |
+   | 3 | The path is missing or not a regular file, pandas or DuckDB is not installed, or the arguments are invalid. Read stderr; there is no JSON report. |
    | 4 | Output failed; the report was not written successfully. |
 
 3. In the JSON report, inspect `columns`. For each column whose `kind` is `value` or `missing`, look at `first`:
-   - `raw` is the text in the file.
+   - `raw` is the text in the file, or `null` if twinread could not match it to the row (for example, in a gzip-compressed CSV).
    - `pandas` and `duckdb` are string representations of what each engine read (or `null` for a missing value), not the original typed values.
 
    Decide which engine is right **by comparing against `raw`**, not by trusting either engine. Run again with `--all --json` when you need every differing cell in `columns[].cells`; without `--all`, that field is `null`.

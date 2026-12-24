@@ -59,9 +59,17 @@ twinread data.csv --json      # machine-readable report (for CI and coding agent
 twinread --version            # print csv-twinread and its installed version
 ```
 
-Text reports always show only the first differing cell per column. `--all` affects JSON output only; it fills each column's `cells` array instead of leaving it `null`.
+| Option | Default | Effect |
+|---|---|---|
+| `PATH` | required | The one CSV file to compare. |
+| `--json` | off (text report) | Write a machine-readable JSON report on one line. |
+| `--all` | off (`cells` is `null`) | Fill each column's `cells` array with every `value` or `missing` cell. It affects `--json` output only. |
+| `--version` | | Print the version and exit 0. |
+| `-h`, `--help` | | Print the options and exit codes, then exit 0. |
 
-`--help` lists the options and exit codes. Both installed command names print `csv-twinread <version>` for `--version`.
+Only `--help` has a short form. Text reports always show only the first differing cell per column, with or without `--all`.
+
+Both installed command names print `csv-twinread <version>` for `--version`.
 
 The JSON report has `tool: "csv-twinread"` and `version` at the top level. The existing `versions.twinread` remains available. `libraries` lists pandas and DuckDB with `name`, `status` (`ok` or `error`), `version`, and `reason` (`null` when the read succeeded). `summary.columns` counts compared columns, `summary.differ` counts columns with a value or missing-value difference, and `summary.exit_code` records the command's comparison exit code. A structural problem can make the exit code 1 or 2 even when `summary.differ` is 0. JSON output remains one line.
 
@@ -76,7 +84,7 @@ Each cell falls into one of four kinds:
 
 A column's kind is its worst cell: `value`, then `missing`, then `type` (the two type families differ, for example `str` and `DATE`), then `equal`.
 
-The report always shows the cell's original text from the file. It reads that text with Python's `csv` module, so you can tell which engine is right.
+For each differing cell it lists, the report shows the original text from the file, so you can tell which engine is right. It reads that text with Python's `csv` module. If that module cannot read the file or finds a different number of rows (for example, in a gzip-compressed CSV), the line and raw text are `None` in text reports and `null` in JSON.
 
 Exit codes:
 
@@ -84,11 +92,11 @@ Exit codes:
 |---|---|
 | 0 | No `value` or `missing` columns. `type`-only differences still exit 0. |
 | 1 | At least one `value` or `missing` column, column names differ, or pandas used extra leading fields as its index. |
-| 2 | The engines cannot be compared: one failed to read the file, or the row or column counts differ. The report names mixed line endings, blank lines, or rows of uneven length when they are the likely cause. |
+| 2 | The engines cannot be compared: one failed to read the file, the row or column counts differ, or DuckDB split the fields on a delimiter other than a comma. The report names mixed line endings, blank lines, or rows of uneven length when they are the likely cause. |
 | 3 | Input path is missing or not a regular file, a required Python package is missing, or arguments are invalid. |
 | 4 | The report could not be written to stdout. |
 
-Missing or invalid input paths use `twinread: error: cannot read PATH: REASON`. If pandas or DuckDB is missing, the command prints `twinread: error: PACKAGE is not installed` to stderr without a traceback.
+Missing or invalid input paths use `twinread: error: cannot read PATH: REASON`. Invalid arguments print the usage line and `twinread: error: MESSAGE`. If pandas or DuckDB is missing, the command prints `twinread: error: PACKAGE is not installed` to stderr without a traceback.
 
 ## Fixing what it finds
 
