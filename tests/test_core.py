@@ -469,6 +469,20 @@ def test_whitespace_line_before_header_is_not_blamed_on_other_lines(tmp_path, te
     assert (structure["blocking"], structure["problems"]) == (True, problems)
 
 
+@pytest.mark.parametrize("text,problems", [
+    ("\n1\n2\n", ["DuckDB found no header and read line 2 as data"]),
+    ("\n\n1\n2\n3\n", ["DuckDB found no header and read line 3 as data"]),
+    ("\n1\n\n2\n", ["DuckDB found no header and read line 2 as data",
+                     "blank lines: 1, first at line 3; DuckDB reads each as a NULL row in a one-column file"]),
+    ("  \n1\n2\n", [SPACES_HEADER.format(1)]),
+], ids=["one-empty", "two-empty", "blank-between-rows", "spaces"])
+def test_empty_line_before_numeric_column_is_not_called_the_header(tmp_path, text, problems):
+    path = tmp_path / "numbers.csv"
+    path.write_bytes(text.encode())
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (True, ["row counts differ", *problems])
+
+
 def test_quoted_whitespace_header_is_a_column_name(tmp_path):
     path = tmp_path / "spaces.csv"
     path.write_bytes(b'"  "\nx\nNA\n')

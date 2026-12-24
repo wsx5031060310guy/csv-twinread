@@ -241,7 +241,7 @@ def _blocking_causes(rows, structure, resplit, header_found):
         return causes
     header_line, header, _ = records[0]
     if "row counts differ" in structure["problems"]:
-        spaces_line = _spaces_header_line(rows, structure)
+        spaces_line = _spaces_header_line(rows, structure) if header_found else None
         if spaces_line is not None:
             causes.append(f"line {spaces_line} holds only spaces or tabs: pandas skips it, DuckDB reads it as the header")
         elif not header_found:
