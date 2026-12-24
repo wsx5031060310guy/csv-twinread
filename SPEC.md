@@ -61,10 +61,14 @@ When pandas reports an empty file (0 bytes, only a byte order mark, or only blan
 When the comparison is blocked, or pandas used leading fields as its index, look for spaces before an opening quote (`1, "x,y"`): DuckDB treats the field as quoted, pandas does not. Report the first such line only if skipping those spaces gives exactly DuckDB's row and column counts.
 
 When the comparison is blocked, append the cause found in the raw text, if any:
+- pandas reached the end of the file inside a quoted field: the line where the unclosed record starts.
 - DuckDB failed and line endings outside quoted fields are mixed: the count of each ending.
 - Column counts differ: the number of rows with fewer or more fields than the header, and the first such line.
 - Only row counts differ, in a one-column file: the number of blank lines and the first one (DuckDB reads each as a NULL row).
 - Row counts differ and DuckDB detected no header (for example `1,2`): the header line it read as data.
+- Row counts differ and DuckDB took a line of only spaces or tabs before the header as its one-column header: that line.
+
+Unquoted lines of only spaces or tabs before the header count as blank lines, because pandas skips them.
 
 ### 3. Cell-by-Cell Comparison
 
@@ -171,7 +175,8 @@ The JSON (`--json`) structure is as follows:
 - Second line: row count and column count for both sides.
 - Next, list columns with differing values (`value`/`missing`), one line per column: column name, both types, count of differing cells, and the first difference's row number, line number, raw text, and both values.
 - Then list columns where only the type differs.
-- Structure problems must be placed at the very top.
+- Structure problems must be placed at the very top. When column names differ, list each such column's position and both names.
+- Column names that start or end with whitespace are quoted.
 - When both sides match completely, print a single line: `pandas and DuckDB agree on every cell.`
 - Text output is in English (public tool).
 

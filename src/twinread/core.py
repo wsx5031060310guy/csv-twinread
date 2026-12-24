@@ -138,8 +138,12 @@ def _category(name, engine):
 
 
 def _raw_rows(path, skipinitialspace=False):
-    """Return (start line, fields, line ending) per record; blank lines have no fields."""
+    """Return (start line, fields, line ending) per record; blank lines have no fields.
+
+    Lines of only spaces and tabs before the header count as blank, because pandas skips them. Quoted spaces do not.
+    """
     rows = []
+    header_seen = False
     last_line = ""
 
     def lines(stream):
@@ -162,6 +166,9 @@ def _raw_rows(path, skipinitialspace=False):
             for fields in reader:
                 start = previous_line + 1
                 previous_line = reader.line_num
+                if not header_seen and start == previous_line and not last_line.strip(" \t\r\n"):
+                    fields = []
+                header_seen = header_seen or bool(fields)
                 ending = last_line[len(last_line.rstrip("\r\n")):]
                 rows.append((start, fields, "\r\n" if ending.endswith("\r\n") else ending[-1:]))
     finally:
@@ -204,13 +211,27 @@ def _add_spaced_quotes(path, rows, structure):
     return line is not None
 
 
+def _spaces_header_line(rows, structure):
+    """Return the line before the header that a one-column DuckDB read took as its header, or None.
+
+    DuckDB then returns every later line as a row, so its row count tells which line it was.
+    """
+    if len(structure["duckdb"]["columns"]) != 1:
+        return None
+    position = len(rows) - structure["duckdb"]["rows"] - 1
+    header = next((index for index, row in enumerate(rows) if row[1]), 0)
+    return rows[position][0] if 0 <= position < header else None
+
+
 def _blocking_causes(rows, structure, resplit, header_found):
-    """Name the line ending, blank line, header or field count problems behind a blocked comparison.
+    """Name the quote, line ending, blank line, header or field count problems behind a blocked comparison.
 
     resplit: DuckDB split the fields by other rules, so field counts of the comma-separated rows explain nothing.
     """
     causes = []
     records = [row for row in rows if row[1]]
+    if records and "EOF inside string" in (structure["pandas"]["error"] or ""):
+        causes.append(f"unclosed quote: the record starting at line {records[-1][0]} runs to the end of the file")
     if structure["duckdb"]["error"]:
         endings = Counter(row[2] for row in rows)
         found = [f"{endings[ending]} {name}" for ending, name in (("\r\n", "CRLF"), ("\n", "LF"), ("\r", "CR")) if endings[ending]]
@@ -219,8 +240,12 @@ def _blocking_causes(rows, structure, resplit, header_found):
     if not records:
         return causes
     header_line, header, _ = records[0]
-    if "row counts differ" in structure["problems"] and not header_found:
-        causes.append(f"DuckDB found no header and read line {header_line} as data")
+    if "row counts differ" in structure["problems"]:
+        spaces_line = _spaces_header_line(rows, structure)
+        if spaces_line is not None:
+            causes.append(f"line {spaces_line} holds only spaces or tabs: pandas skips it, DuckDB reads it as the header")
+        elif not header_found:
+            causes.append(f"DuckDB found no header and read line {header_line} as data")
     if resplit:
         return causes
     if "column counts differ" in structure["problems"]:

@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Name the delimiter when DuckDB splits on something other than a comma, such as a semicolon or tab, in the text report and in the new JSON field `structure.duckdb.delimiter`. Such files are no longer described as having uneven rows, and no longer compared cell by cell when the column counts happen to match (exit code 2 instead of 1).
 - Name spaces before an opening quote when they make pandas split a quoted field that DuckDB keeps whole.
 - Say that a file has no header and no data rows when it is empty, and that DuckDB read the header as data when it found no header.
+- Keep line numbers and raw text when lines of only spaces or tabs come before the header, stop blaming the wrong lines for such files, and say when DuckDB reads such a line as the header.
+- Say where the unclosed record starts when pandas reaches the end of the file inside a quoted field.
+- List the columns whose names differ in the text report, for example duplicate or whitespace-only header names, and quote names that start or end with whitespace.
 
 ## [0.2.1] - 2026-12-12
 
