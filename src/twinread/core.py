@@ -189,22 +189,32 @@ def _index_fields(rows):
 
 
 def _dropped_field_lines(path, rows):
-    """Return the start lines of the records whose empty first field pandas drops.
+    """Map the start line of each record whose empty first field pandas drops to whether anything is left of it.
 
     It does so when a CR line ending follows a blank line and the next record starts with a comma.
+    pandas then skips a record with nothing left, such as a lone comma, as a blank line.
     """
     if not any(ending == "\r" for _, _, ending in rows):
-        return []
+        return {}
     starts = {start for start, _, _ in rows}
-    dropped = []
+    dropped = {}
     previous = ""
     with open(path, encoding="utf-8-sig", newline="") as stream:
         for number, line in enumerate(stream, 1):
             if (line.startswith(",") and previous.endswith("\r") and not previous.strip(" \t\r")
                     and number in starts and number - 1 in starts):
-                dropped.append(number)
+                dropped[number] = bool(line[1:].strip(" \t\r\n"))
             previous = line
     return dropped
+
+
+def _spaces_lines(path, rows):
+    """Return the lines after the header that hold only unquoted spaces or tabs."""
+    starts = {start for start, fields, _ in rows if len(fields) == 1 and fields[0] and not fields[0].strip(" \t")}
+    if not starts:
+        return []
+    with open(path, encoding="utf-8-sig", newline="") as stream:
+        return [number for number, line in enumerate(stream, 1) if number in starts and '"' not in line]
 
 
 def _resplit_line(rows, other_rows, structure, header_found):
@@ -251,7 +261,7 @@ def _spaces_header_line(rows, structure):
     return rows[position][0] if 0 <= position < header else None
 
 
-def _blocking_causes(rows, structure, resplit, header_found, quote_rule):
+def _blocking_causes(path, rows, structure, resplit, header_found, quote_rule):
     """Name the quote, line ending, blank line, header or field count problems behind a blocked comparison.
 
     resplit: DuckDB split the fields by other rules, so field counts of the comma-separated rows explain nothing.
@@ -288,6 +298,10 @@ def _blocking_causes(rows, structure, resplit, header_found, quote_rule):
         if blank:
             causes.append(f"blank lines: {len(blank)}, first at line {blank[0]}; "
                           "DuckDB reads each as a NULL row in a one-column file")
+        spaces = _spaces_lines(path, rows)
+        if spaces:
+            causes.append(f"lines of only spaces or tabs: {len(spaces)}, first at line {spaces[0]}; "
+                          "pandas skips them, DuckDB reads each as a row in a one-column file")
     return causes
 
 
@@ -340,7 +354,7 @@ def inspect(path, all_cells=False):
     except Exception as exc:
         structure["pandas"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("pandas read failed")
-        if isinstance(exc, pd.errors.EmptyDataError):
+        if isinstance(exc, pd.errors.EmptyDataError) and not any(fields for _, fields, _ in raw_rows):
             structure["problems"].append("the file has no header and no data rows")
     try:
         relation, duck_rows, delimiter, header_found, escape = _duckdb_read(path)
@@ -351,12 +365,17 @@ def inspect(path, all_cells=False):
         structure["problems"].append("DuckDB read failed")
         relation = None  # read_csv 是延後執行，錯誤可能到 fetchall 才出現
     other_delimiter = structure["duckdb"]["delimiter"] not in {None, ","}
+    dropped = _dropped_field_lines(path, raw_rows)
+    dropped_problem = ("blank line before a row that starts with a comma: with CR line endings pandas drops "
+                       f"the empty first field, DuckDB keeps it; rows: {len(dropped)}, first at line {next(iter(dropped))}") if dropped else None
     if frame is None or relation is None:
         structure["blocking"] = True
+        if dropped_problem and relation is not None:
+            structure["problems"].append(dropped_problem)
         quote_rule = False
         if raw_rows and relation is not None and not other_delimiter:
             quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape)
-        structure["problems"] += _blocking_causes(raw_rows, structure, other_delimiter, header_found, quote_rule)
+        structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule)
         return report
     if len(frame.columns) != len(relation.columns):
         structure["problems"].append("column counts differ")
@@ -367,19 +386,17 @@ def inspect(path, all_cells=False):
     if len(frame) != len(duck_rows):
         structure["problems"].append("row counts differ")
         structure["blocking"] = True
-    dropped = _dropped_field_lines(path, raw_rows)
-    dropped_starts = set(dropped)
-    shift = _index_fields([(start, fields[1:] if start in dropped_starts else fields, ending) for start, fields, ending in raw_rows])
+    shift = _index_fields([(start, fields if start not in dropped else fields[1:] if dropped[start] else [], ending)
+                           for start, fields, ending in raw_rows])
     if shift:
         structure["problems"].append(f"pandas used the first {shift} field(s) of each row as its index, shifting its columns")
-    if dropped:
-        structure["problems"].append("blank line before a row that starts with a comma: with CR line endings pandas drops "
-                                     f"the empty first field, DuckDB keeps it; rows: {len(dropped)}, first at line {dropped[0]}")
+    if dropped_problem:
+        structure["problems"].append(dropped_problem)
     quote_rule = False
     if raw_rows and (structure["blocking"] or shift) and not other_delimiter:
         quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape)
     if structure["blocking"]:
-        structure["problems"] += _blocking_causes(raw_rows, structure, other_delimiter, header_found, quote_rule)
+        structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule)
         return report
     if list(frame.columns) != list(relation.columns):
         structure["problems"].append("column names differ")

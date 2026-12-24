@@ -62,13 +62,14 @@ When the comparison is blocked, or pandas used leading fields as its index, look
 
 In the same cases, if DuckDB detected a backslash as its escape character, look for a backslash before a quote (`"x\"y,z"`): DuckDB reads an escaped quote, pandas ends the quoted field there. The same count condition applies. Once either quote rule is named, uneven field counts and an unclosed quote are not reported as causes.
 
-In files with CR line endings, pandas drops the empty first field of a row that starts with a comma right after a blank line, which shifts that row to the left. Record the number of such rows and the first line; this does not block by itself.
+In files with CR line endings, pandas drops the empty first field of a row that starts with a comma right after a blank line, which shifts that row to the left. Record the number of such rows and the first line, also when pandas then fails to read the file; this does not block by itself. If nothing is left of the row (a lone comma), pandas skips it like a blank line; a file whose header is lost this way is not reported as having no header.
 
 When the comparison is blocked, append the cause found in the raw text, if any:
 - pandas reached the end of the file inside a quoted field: the line where the unclosed record starts.
 - DuckDB failed and line endings outside quoted fields are mixed: the count of each ending.
 - Column counts differ: the number of rows with fewer or more fields than the header, and the first such line.
 - Only row counts differ, in a one-column file: the number of blank lines and the first one (DuckDB reads each as a NULL row).
+- Only row counts differ, in a one-column file: the number of unquoted lines of only spaces or tabs after the header and the first one (pandas skips them, DuckDB reads each as a row).
 - Row counts differ and DuckDB detected no header (for example `1,2`): the header line it read as data.
 - Row counts differ and DuckDB took a line of only spaces or tabs before the header as its one-column header: that line.
 

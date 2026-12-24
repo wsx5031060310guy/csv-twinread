@@ -577,3 +577,54 @@ def test_field_ending_in_backslash_is_not_called_an_escape(tmp_path):
     report = inspect(path)
     assert report["structure"]["problems"] == []
     assert [column["kind"] for column in report["columns"]] == ["equal", "missing"]
+
+
+@pytest.mark.parametrize("payload,row", [
+    (b"\r,\r", 2), (b" \r\r,\r", 3), (b"\xef\xbb\xbf\r, \r\r", 2),
+], ids=["comma", "spaces-line", "bom"])
+def test_cr_header_dropped_by_pandas_is_not_called_missing(tmp_path, payload, row):
+    path = tmp_path / "cr_header.csv"
+    path.write_bytes(payload)
+    structure = inspect(path)["structure"]
+    assert structure["pandas"]["error"].startswith("EmptyDataError")
+    assert structure["problems"] == ["pandas read failed", DROPPED_FIELD.format(1, row)]
+
+
+def test_cr_field_dropped_before_pandas_fails_is_named(tmp_path):
+    path = tmp_path / "cr_failed.csv"
+    path.write_bytes(b",b\r\r,5,5\r,,5\r")
+    structure = inspect(path)["structure"]
+    assert structure["pandas"]["error"].startswith("ParserError")
+    assert DROPPED_FIELD.format(1, 3) in structure["problems"]
+
+
+def test_cr_header_skipped_by_pandas_is_not_called_an_index(tmp_path):
+    path = tmp_path / "cr_skipped.csv"
+    path.write_bytes(b"\r,\r1,2\r")
+    structure = inspect(path)["structure"]
+    assert structure["pandas"]["columns"] == ["1", "2"]
+    assert structure["problems"] == ["row counts differ", DROPPED_FIELD.format(1, 2)]
+
+
+def test_cr_quoted_field_left_after_drop_still_counts_as_header(tmp_path):
+    path = tmp_path / "cr_quoted.csv"
+    path.write_bytes(b'\r,""\r1,2\r')
+    assert INDEX_PROBLEM.format(1) in inspect(path)["structure"]["problems"]
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,count,first", [
+    (b"a\n  \n", 1, 2),
+    (b"a\n \n  \n", 2, 2),
+    (b'a\nx\n" "\n  \ny\n', 1, 4),
+    (b"a\0\n\0\n \t\n\0 \n", 1, 3),
+], ids=["header-only", "header-only-two", "quoted-spaces-kept", "nul-is-not-blank"])
+def test_spaces_lines_in_one_column_file_are_named(tmp_path, newline, text, count, first):
+    path = tmp_path / "spaces_lines.csv"
+    path.write_bytes(text.replace(b"\n", newline))
+    structure = inspect(path)["structure"]
+    assert structure["duckdb"]["rows"] - structure["pandas"]["rows"] == count
+    assert structure["problems"] == [
+        "row counts differ",
+        f"lines of only spaces or tabs: {count}, first at line {first}; "
+        "pandas skips them, DuckDB reads each as a row in a one-column file"]
