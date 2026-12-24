@@ -9,7 +9,7 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
 ## Scope
 
 **In scope:**
-- Command `twinread FILE`, with options `--json` and `--all`.
+- Command `twinread FILE`, with options `--json`, `--all`, `--version`, and `-h`/`--help`. `--json` and `--all` are off by default.
 - Both engines use defaults only: `pandas.read_csv(path)` and `duckdb.read_csv(path)`, passing no arguments. The goal is specifically to compare "default behavior".
 - Output must include the pandas, DuckDB, and Python versions used for the run.
 
@@ -28,7 +28,7 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
 - Files:
   - `src/twinread/core.py`: reading, comparison, and generating the report data structure.
   - `src/twinread/cli.py`: argparse, text and JSON output, exit codes.
-  - `src/twinread/__init__.py`: reads the version number from package metadata (currently `0.1.1`).
+  - `src/twinread/__init__.py`: reads the version number from package metadata (set in `pyproject.toml`).
 
 ## Algorithm
 
@@ -146,7 +146,7 @@ The JSON (`--json`) structure is as follows:
 ```json
 {
   "file": "tests/fixtures/edge.csv",
-  "versions": {"pandas": "3.1.2", "duckdb": "2.0.1", "python": "3.13.1", "twinread": "0.1.1"},
+  "versions": {"pandas": "3.1.2", "duckdb": "2.0.1", "python": "3.13.1", "twinread": "0.2.1"},
   "structure": {
     "blocking": false,
     "problems": [],
@@ -159,7 +159,14 @@ The JSON (`--json`) structure is as follows:
      "first": {"row": 1, "line": 2, "raw": "02134", "pandas": "2134", "duckdb": "'02134'",
                "pandas_py_type": "int", "duckdb_py_type": "str", "kind": "value"}}
   ],
-  "summary": {"value_columns": 4, "missing_columns": 2, "type_columns": 2, "equal_columns": 4}
+  "summary": {"value_columns": 3, "missing_columns": 2, "type_columns": 2, "equal_columns": 5,
+              "columns": 12, "differ": 5, "exit_code": 1},
+  "tool": "csv-twinread",
+  "version": "0.2.1",
+  "libraries": [
+    {"name": "pandas", "status": "ok", "version": "3.1.2", "reason": null},
+    {"name": "duckdb", "status": "ok", "version": "2.0.1", "reason": null}
+  ]
 }
 ```
 
@@ -167,12 +174,13 @@ The JSON (`--json`) structure is as follows:
 - When `--all` is passed, each column's `cells` lists all `missing` and `value` cells in the same format as `first`; otherwise `cells` is `null`.
 
 **Text output (default):**
-- First line: filename and the three version numbers.
-- Second line: row count and column count for both sides.
+- First line: filename and the pandas, DuckDB, Python, and twinread versions.
+- Structure problems and read errors, if any, come next.
+- Then one line with the row count and column count for both sides.
 - Next, list columns with differing values (`value`/`missing`), one line per column: column name, both types, count of differing cells, and the first difference's row number, line number, raw text, and both values.
 - Then list columns where only the type differs.
-- Structure problems must be placed at the very top.
-- When both sides match completely, print a single line: `pandas and DuckDB agree on every cell.`
+- `--all` does not change the text output.
+- When there are no structure problems and no `value`/`missing` columns, end with the line: `pandas and DuckDB agree on every cell.`
 - Text output is in English (public tool).
 
 **Exit codes:**
@@ -181,8 +189,8 @@ The JSON (`--json`) structure is as follows:
 |---|---|
 | 0 | No `value`/`missing` columns and no structure problems. Type-only differences still exit with 0 |
 | 1 | One or more `value`/`missing` columns, or non-blocking structure problems (for example, differing column names) |
-| 2 | Structure check blocks comparison (either engine failed to read, differing column counts, or differing row counts) |
-| 3 | File not found or invalid arguments |
+| 2 | Structure check blocks comparison (either engine failed to read, differing column counts, differing row counts, or differing delimiters) |
+| 3 | Path missing or not a regular file, pandas or DuckDB not installed, or invalid arguments |
 | 4 | Report cannot be written to stdout |
 
 ## Acceptance: Test Fixtures and Expected Results (Measured with pandas 3.1.2, duckdb 2.0.1)
