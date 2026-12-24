@@ -353,3 +353,84 @@ def test_two_extra_fields_report_shift_and_column_counts(tmp_path):
     assert structure["problems"] == [
         "column counts differ", INDEX_PROBLEM.format(2),
         "rows with more fields than the header: 2, first at line 2 (4 instead of 2)"]
+
+
+@pytest.mark.parametrize("delimiter", [";", "\t"], ids=["semicolon", "tab"])
+@pytest.mark.parametrize("text,problems", [
+    ("a;b\n1;x\n2;NA\n", ["column counts differ"]),
+    ("a;b\n", ["column counts differ"]),
+    ("a;b\n1,5;x\n2,5;NA\n", ["column counts differ", INDEX_PROBLEM.format(1)]),
+    ('a;b\n1;x\n2;"p, q"\n', ["pandas read failed"]),
+    ("a;b,c\n1;x,y\n2;z,NA\n", ["delimiters differ"]),
+], ids=["plain", "header-only", "decimal-comma", "comma-in-quotes", "same-column-count"])
+def test_other_delimiter_is_named_and_blocks(tmp_path, delimiter, text, problems):
+    path = tmp_path / "delimiter.csv"
+    path.write_bytes(text.replace(";", delimiter).encode())
+    report = inspect(path)
+    assert report["structure"]["duckdb"].get("delimiter") == delimiter
+    assert len(report["structure"]["duckdb"]["columns"]) == 2
+    assert (report["structure"]["blocking"], report["structure"]["problems"]) == (True, problems)
+    assert report["columns"] == []
+
+
+SPACED_QUOTE = "spaces before an opening quote: pandas does not treat the field as quoted, DuckDB does; first at line {}"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("text,blocking,problems", [
+    ('a,b\n1, "x,y"\n2, "NA"\n', False, [INDEX_PROBLEM.format(1), SPACED_QUOTE.format(2)]),
+    ('a,b\n1,z\n\n2, "x,y" \n3,NA\n', True, ["pandas read failed", SPACED_QUOTE.format(4)]),
+    ('a,b\n1,z\n2, "x\ny"\n3,NA\n', True, ["row counts differ", SPACED_QUOTE.format(3)]),
+    ('a, "b,c"\n1,2\n', True, ["column counts differ", SPACED_QUOTE.format(1)]),
+], ids=["comma-first-row", "comma-later-row", "line-break", "header"])
+def test_spaces_before_opening_quote_are_named(tmp_path, newline, text, blocking, problems):
+    path = tmp_path / "spaced.csv"
+    path.write_bytes(text.replace("\n", newline).encode())
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (blocking, problems)
+
+
+def test_spaces_around_quotes_that_keep_the_shape_are_compared(tmp_path):
+    path = tmp_path / "spaced.csv"
+    path.write_bytes(b'a,b,c\n1, "x","y" \n2, "NA","5" \n')
+    report = inspect(path, all_cells=True)
+    assert report["structure"]["problems"] == []
+    assert [[(cell["line"], cell["raw"], cell["duckdb"]) for cell in column["cells"]] for column in report["columns"]] == [
+        [], [(2, ' "x"', "'x'"), (3, ' "NA"', "'NA'")], [(2, "y ", "'y'"), (3, "5 ", "'5'")]]
+
+
+@pytest.mark.parametrize("payload", [b"", b"\xef\xbb\xbf", b"\n", b"\r\n\r\n", b"  \n"],
+                         ids=["zero-bytes", "bom-only", "lf", "crlf", "spaces"])
+def test_file_without_header_or_rows_is_named(tmp_path, payload):
+    path = tmp_path / "empty.csv"
+    path.write_bytes(payload)
+    report = inspect(path)
+    structure = report["structure"]
+    assert structure["blocking"] is True
+    assert structure["problems"] == ["pandas read failed", "the file has no header and no data rows"]
+    assert (structure["pandas"]["rows"], structure["pandas"]["columns"]) == (None, [])
+    assert structure["pandas"]["error"].startswith("EmptyDataError")
+    assert report["columns"] == []
+
+
+@pytest.mark.parametrize("payload", [b"a,b", b"a,b\n", b"a,b\r\n", b"\xef\xbb\xbfa,b\n", b'"a","b"\n\n'],
+                         ids=["no-newline", "lf", "crlf", "bom", "quoted-blank-tail"])
+def test_header_only_file_compares_as_zero_rows(tmp_path, payload):
+    path = tmp_path / "header.csv"
+    path.write_bytes(payload)
+    report = inspect(path)
+    assert (report["structure"]["blocking"], report["structure"]["problems"]) == (False, [])
+    for engine in ("pandas", "duckdb"):
+        assert (report["structure"][engine]["rows"], report["structure"][engine]["columns"]) == (0, ["a", "b"])
+    assert [(column["kind"], column["first"]) for column in report["columns"]] == [("equal", None)] * 2
+
+
+@pytest.mark.parametrize("payload,line", [(b"1,2", 1), (b"1,2\n", 1), (b"\r\n2025,2026\r\n", 2), (b"1,2\n3,4\n", 1)],
+                         ids=["no-newline", "lf", "crlf-after-blank", "with-data"])
+def test_numeric_header_read_as_data_is_named(tmp_path, payload, line):
+    path = tmp_path / "header.csv"
+    path.write_bytes(payload)
+    structure = inspect(path)["structure"]
+    assert structure["duckdb"]["rows"] == structure["pandas"]["rows"] + 1
+    assert structure["blocking"] is True
+    assert structure["problems"] == ["row counts differ", f"DuckDB found no header and read line {line} as data"]

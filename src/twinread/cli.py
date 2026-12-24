@@ -27,6 +27,9 @@ def _text(report):
     lines = [f"{report['file']} — pandas {versions['pandas']}, DuckDB {versions['duckdb']}, Python {versions['python']}, twinread {versions['twinread']}"]
     for problem in structure["problems"]:
         lines.append(f"Structure: {problem}")
+    delimiter = structure["duckdb"]["delimiter"]
+    if delimiter not in {None, ","}:
+        lines.append(f"Structure: DuckDB split fields on {delimiter!r}, pandas on ','")
     for engine in ("pandas", "duckdb"):
         if structure[engine]["error"]:
             lines.append(f"{engine}: {structure[engine]['error']}")

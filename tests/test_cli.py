@@ -258,3 +258,21 @@ def test_text_report_names_mixed_line_endings(tmp_path):
     result = run(str(path))
     assert result.returncode == 2, result.stderr
     assert "Structure: mixed line endings: 2 CRLF, 1 LF" in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize("payload,line", [
+    (b"a;b\n1;2\n", "Structure: DuckDB split fields on ';', pandas on ','"),
+    (b"a\tb\n", "Structure: DuckDB split fields on '\\t', pandas on ','"),
+    (b"", "Structure: the file has no header and no data rows"),
+], ids=["semicolon", "tab-header-only", "zero-bytes"])
+def test_text_report_names_delimiter_and_empty_file(tmp_path, payload, line):
+    path = tmp_path / "input.csv"
+    path.write_bytes(payload)
+    result = run(path)
+    assert (result.returncode, result.stderr) == (2, "")
+    assert line in result.stdout.splitlines()
+
+
+def test_text_report_does_not_mention_the_shared_delimiter():
+    assert "split fields" not in run("tests/fixtures/edge.csv").stdout
+    assert "split fields" not in run("tests/fixtures/ragged.csv").stdout

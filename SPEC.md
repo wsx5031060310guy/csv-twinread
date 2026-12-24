@@ -47,16 +47,24 @@ The following cases must be added to `structure.problems` and set `structure.blo
 - Either engine fails to read the file.
 - The two sides have different column counts.
 - The two sides have different row counts.
+- The column counts match, but DuckDB detected a delimiter other than the comma pandas uses (`delimiters differ`), so the columns do not line up.
 
 The following case only records a problem and **does not block** comparison:
 - The column counts match but column names differ, for example duplicate column names renamed by pandas to `a.1` and by DuckDB to `a_1`. Columns are always aligned **by position** thereafter.
 
 pandas using leading fields as its index is also recorded and does not block by itself: when the first data row has more fields than the header, pandas takes the surplus leading fields as its index, so its columns are shifted.
 
+`structure.duckdb.delimiter` is the delimiter DuckDB detected (from `sniff_csv`), or `null` if it read a single column or failed. When it is not a comma, the text report adds `Structure: DuckDB split fields on ';', pandas on ','`, and field counts per row are not reported as causes.
+
+When pandas reports an empty file (0 bytes, only a byte order mark, or only blank lines), record `the file has no header and no data rows`. A header-only file is compared normally with 0 rows.
+
+When the comparison is blocked, or pandas used leading fields as its index, look for spaces before an opening quote (`1, "x,y"`): DuckDB treats the field as quoted, pandas does not. Report the first such line only if skipping those spaces gives exactly DuckDB's row and column counts.
+
 When the comparison is blocked, append the cause found in the raw text, if any:
 - DuckDB failed and line endings outside quoted fields are mixed: the count of each ending.
 - Column counts differ: the number of rows with fewer or more fields than the header, and the first such line.
 - Only row counts differ, in a one-column file: the number of blank lines and the first one (DuckDB reads each as a NULL row).
+- Row counts differ and DuckDB detected no header (for example `1,2`): the header line it read as data.
 
 ### 3. Cell-by-Cell Comparison
 
@@ -143,7 +151,7 @@ The JSON (`--json`) structure is as follows:
     "blocking": false,
     "problems": [],
     "pandas": {"rows": 4, "columns": ["id", "..."], "error": null},
-    "duckdb": {"rows": 4, "columns": ["id", "..."], "error": null}
+    "duckdb": {"rows": 4, "columns": ["id", "..."], "error": null, "delimiter": ","}
   },
   "columns": [
     {"index": 1, "pandas_name": "zip", "duckdb_name": "zip", "pandas_type": "int64", "duckdb_type": "VARCHAR",
