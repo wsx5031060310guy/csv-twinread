@@ -265,7 +265,7 @@ Without the option, when DuckDB detected a delimiter other than a comma, the tex
 
 DuckDB and pandas read UTF-8 by default, so these files are not compared (exit code 2).
 
-- When either engine failed, decode the file's bytes as UTF-8. If that fails, record `File is not valid UTF-8: the first invalid byte is 0xa5 at byte offset 14 (line 2)`. The offset is 0-based and counts from the start of the file, including a byte order mark.
+- When either engine failed, decode the file's bytes as UTF-8. If that fails, record `File is not valid UTF-8: the first invalid byte is 0xa5 at byte offset 14 (line 2)`. The offset is 0-based and counts from the start of the file, including a byte order mark. When a multi-byte character is cut short, the position is its first byte, as in `iconv`: in `caf\xe9,Oslo` the invalid byte is `0xe9`, not the valid comma after it.
 - If the file starts with a UTF-16 byte order mark, add `; the file starts with a UTF-16 byte order mark, so it is UTF-16`. `FF FE 00 00` is a UTF-32 mark and is not called UTF-16.
 - Never guess any other encoding. The text report ends with the next step: convert to UTF-8 first, with an `iconv -f ENCODING -t UTF-8 IN > OUT` line. `ENCODING` is a placeholder for the user, also for UTF-16.
 - Skip files with a compressed file extension, because the engines decompress them first.

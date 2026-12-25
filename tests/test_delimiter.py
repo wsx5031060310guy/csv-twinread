@@ -161,7 +161,13 @@ def test_next_step_for_agreeing_files_and_when_pandas_fails(tmp_path):
     (b"a,b\n" + b"1,2\n" * 30000 + b"3,\xa5\n", "0xa5", 120006, 30002, False),
     (b"\xef\xbb\xbfa,b\r\n1,2\r\n3,\xe5\x8f", "0xe5", 15, 3, False),
     (b"a;b\r1;2\r3;\xa5\r", "0xa5", 10, 3, False),
-], ids=["big5", "utf-16-le", "utf-16-be", "utf-32-le", "last-line", "cut-off-character", "semicolon-cr"])
+    # The comma, the letter and the parenthesis after the broken character are valid, so they are not the invalid byte.
+    (b"name,city\ncaf\xe9,Oslo\n", "0xe9", 13, 2, False),
+    (b"a,b\n1,\xe4\xb8,x\n", "0xe4", 6, 2, False),
+    (b"a,b\n1,\xf0\x9f\x98A\n", "0xf0", 6, 2, False),
+    (b"a,b\n1,\xe2\x28\xa1\n", "0xe2", 6, 2, False),
+], ids=["big5", "utf-16-le", "utf-16-be", "utf-32-le", "last-line", "cut-off-character", "semicolon-cr",
+        "lead-byte-then-comma", "two-of-three-bytes", "three-of-four-bytes", "lead-byte-then-parenthesis"])
 @pytest.mark.parametrize("options", [[], ["--delimiter", ";"]])
 def test_file_that_is_not_utf8_is_named_with_the_position(tmp_path, payload, byte, offset, line, utf16, options):
     write(tmp_path, "my data.csv", payload)
