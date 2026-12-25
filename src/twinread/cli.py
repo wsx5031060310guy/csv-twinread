@@ -26,6 +26,29 @@ def _one_line(name):
     return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]", lambda match: ascii(match[0])[1:-1], name)
 
 
+def _cells(count):
+    return f"{count} cell{'' if count == 1 else 's'}"
+
+
+def _suggestion_text(suggestion):
+    status, reason = suggestion["status"], suggestion["reason"]
+    if status == "nothing_to_fix":
+        return "Suggestion: nothing to fix" + (f" in the cells; {reason}" if reason else "")
+    if status == "blocked":
+        return f"No suggestion. Fix this first: {reason}"
+    if status == "failed":
+        return f"No suggestion. Reading the flagged columns as text failed: {reason}"
+    verification = suggestion["verification"]
+    after = verification["cells_after"]
+    verdict = f"Verified by reading the file again: {_cells(after)} differ{'s' if after == 1 else ''} (was {verification['cells_before']})"
+    if after:
+        verdict += "\nNot fixed: " + ", ".join(
+            f"{_one_line(column['pandas_name'])} ({_cells(column['cells'])})" for column in verification["columns_after"])
+    names = ", ".join(_one_line(column["pandas_name"]) for column in suggestion["columns"])
+    return (f"Suggestion: read as text in both engines: {names}\n\n{suggestion['pandas']}\n\n"
+            f"{suggestion['duckdb']}\n\n{verdict}")
+
+
 def _text(report):
     versions = report["versions"]
     structure = report["structure"]
@@ -57,6 +80,8 @@ def _text(report):
             lines.append(line)
     if not structure["problems"] and not any(c["kind"] in {"value", "missing"} for c in report["columns"]):
         lines.append("pandas and DuckDB agree on every cell.")
+    if "suggestion" in report:
+        lines += ["", _suggestion_text(report["suggestion"])]
     return "\n".join(lines)
 
 
@@ -77,7 +102,7 @@ def _load_inspect(parser):
     return inspect
 
 
-def _report(inspect, path, all_cells):
+def _report(inspect, path, all_cells, with_suggestion):
     report = inspect(path, all_cells=all_cells)
     report["tool"] = "csv-twinread"
     report["version"] = __version__
@@ -96,6 +121,9 @@ def _report(inspect, path, all_cells):
     else:
         code = 0
     summary["exit_code"] = code
+    if with_suggestion:
+        from .suggest import suggest
+        report["suggestion"] = suggest(report)
     return report
 
 
@@ -133,7 +161,7 @@ def _compare_many(parser, args):
             codes.append(3)
             continue
         inspect = inspect or _load_inspect(parser)
-        report = _report(inspect, path, args.all)
+        report = _report(inspect, path, args.all, args.suggest)
         codes.append(report["summary"]["exit_code"])
         if args.json:
             entries.append(report)
@@ -159,6 +187,8 @@ def main(argv=None):
     parser.add_argument("files", metavar="PATH", nargs="+", help="CSV file to compare; give several to check each one")
     parser.add_argument("--json", action="store_true", help="write a machine-readable JSON report")
     parser.add_argument("--all", action="store_true", help="include every differing cell in --json output")
+    parser.add_argument("--suggest", action="store_true",
+                        help="print pandas and DuckDB reads that agree, checked by reading the file again")
     parser.add_argument("--version", action="version", version=f"csv-twinread {__version__}",
                         help="show the version and exit")
     args = parser.parse_args(argv)
@@ -168,7 +198,7 @@ def main(argv=None):
     reason = _unreadable(path)
     if reason is not None:
         parser.exit(3, f"twinread: error: cannot read {path}: {reason}\n")
-    report = _report(_load_inspect(parser), path, args.all)
+    report = _report(_load_inspect(parser), path, args.all, args.suggest)
     if not _write(json.dumps(report, ensure_ascii=True) if args.json else _text(report)):
         return 4
     return report["summary"]["exit_code"]

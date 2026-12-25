@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Compare several CSV files in one run: `twinread a.csv b.csv`. Text output has each file's report and a last line that counts the files; `--json` writes one object with `files` and `summary`. An unreadable file does not stop the others, and the exit code is the highest of any file. Output for a single file is unchanged.
+- Add `--suggest`, which prints `pd.read_csv(...)` and `duckdb.read_csv(...)` code that reads the differing columns as text. twinread reads the file again with those arguments first and reports how many cells still differ. With `--json`, each compared file gets a `suggestion` object. Exit codes, and output without the option, are unchanged.
 - Add a pre-commit hook, `csv-twinread`, that checks the CSV files in a commit.
 
 ### Fixed

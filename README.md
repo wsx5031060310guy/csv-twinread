@@ -56,6 +56,7 @@ The installed commands `twinread` and `csv-twinread` are equivalent. `uvx` uses 
 twinread data.csv             # one line per column that differs, with its first differing cell
 twinread data.csv --json --all # include every differing cell in each column's cells array
 twinread data.csv --json      # machine-readable report (for CI and coding agents)
+twinread data.csv --suggest   # also print pandas and DuckDB reads that agree
 twinread --version            # print csv-twinread and its installed version
 ```
 
@@ -64,6 +65,7 @@ twinread --version            # print csv-twinread and its installed version
 | `PATH` | required | The CSV file to compare. Give several paths to [check several files](#check-several-files). |
 | `--json` | off (text report) | Write a machine-readable JSON report on one line. |
 | `--all` | off (`cells` is `null`) | Fill each column's `cells` array with every `value` or `missing` cell. It affects `--json` output only. |
+| `--suggest` | off | Add [read code for both engines](#fixing-what-it-finds) that makes the flagged columns agree. Needs a version newer than 0.2.1. |
 | `--version` | | Print the version and exit 0. |
 | `-h`, `--help` | | Print the options and exit codes, then exit 0. |
 
@@ -160,7 +162,60 @@ The hook passes `--` before the file names, so a name that starts with a hyphen 
 
 ## Fixing what it finds
 
-Pin down the columns twinread flags, in whichever engine you keep:
+`--suggest` writes the read code for you. It needs a version newer than 0.2.1. Until that version is on PyPI, install from the main branch: `pip install git+https://github.com/wsx5031060310guy/csv-twinread`.
+
+```console
+$ twinread tests/fixtures/edge.csv --suggest
+tests/fixtures/edge.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.18, twinread 0.2.1
+Rows: pandas 4, DuckDB 4; columns: pandas 12, DuckDB 12
+zip: int64 vs VARCHAR (value); missing=0, value=2; first row=1, line=2, raw='02134', pandas=2134, DuckDB='02134'
+code: int64 vs VARCHAR (value); missing=0, value=3; first row=1, line=2, raw='007', pandas=7, DuckDB='007'
+big_id: float64 vs BIGINT (value); missing=0, value=3; first row=1, line=2, raw='9007199254740993', pandas=9007199254740992.0, DuckDB=9007199254740993
+status: str vs VARCHAR (missing); missing=3, value=0; first row=1, line=2, raw='NA', pandas=None, DuckDB='NA'
+note: str vs VARCHAR (missing); missing=2, value=0; first row=2, line=3, raw='N/A', pandas=None, DuckDB='N/A'
+when_iso: str vs DATE (type)
+yn: str vs BOOLEAN (type)
+
+Suggestion: read as text in both engines: zip, code, status, big_id, note
+
+import pandas as pd
+
+df = pd.read_csv(
+    'tests/fixtures/edge.csv',
+    dtype={'zip': str, 'code': str, 'status': str, 'big_id': str, 'note': str},
+    keep_default_na=False,
+    na_values=[''],
+)
+
+import duckdb
+
+rel = duckdb.read_csv(
+    'tests/fixtures/edge.csv',
+    dtype={'zip': 'VARCHAR', 'code': 'VARCHAR', 'status': 'VARCHAR', 'big_id': 'VARCHAR', 'note': 'VARCHAR'},
+)
+
+Verified by reading the file again: 0 cells differ (was 13)
+```
+
+This example exits **1**: a suggestion never changes the exit code, and twinread never changes your CSV.
+
+- Only `value` and `missing` columns are read as text. Other columns keep the types each engine picks, so numbers that already agree stay numbers.
+- pandas also gets `keep_default_na=False, na_values=['']`, so in every column only an empty field is missing, as in DuckDB.
+- Before it prints the code, twinread reads the file again with exactly those arguments and compares every cell. If cells still differ, the last line starts with `Not fixed:` and names their columns.
+- If the file's structure is the problem, such as repeated column names, a semicolon delimiter or uneven rows, there is no code. The last line starts with `No suggestion.` and says what to fix first.
+- If no cells differ, it prints `Suggestion: nothing to fix`.
+
+With `--json`, each compared file's report has one more field, `suggestion`:
+
+| Field | Content |
+|---|---|
+| `status` | `suggested`, `nothing_to_fix`, `blocked` (fix the file first) or `failed` (the suggested reads raised an error). |
+| `reason` | Why there is no code, or `null`. |
+| `columns` | The columns read as text: `index`, `pandas_name` and `duckdb_name`. |
+| `pandas`, `duckdb` | The code, or `null`. |
+| `verification` | `cells_before`, `cells_after` and `columns_after` (the columns that still differ, each with its number of `cells`), or `null`. |
+
+Text is the safe choice, not always the type you want. To choose types yourself, pin down the columns twinread flags, in whichever engine you keep:
 
 ```python
 # pandas: keep codes as text, stop treating "NA" as missing, keep big IDs exact
@@ -172,7 +227,7 @@ duckdb.read_csv(path, dtype={"zip": "VARCHAR"}, na_values=["", "NA"])
 duckdb.read_csv(path, date_format="%m/%d/%Y", dtype={"when_us": "DATE"})
 ```
 
-twinread itself only compares default reads. After you pin the types, check your own output against the raw text twinread printed.
+twinread does not check arguments you write yourself. After you pin the types, check your own output against the raw text twinread printed.
 
 ## For coding agents
 
@@ -192,8 +247,8 @@ The test suite compares output from pandas 3.1.2 and DuckDB 2.0.1. There is no J
 
 ## Limits
 
-- It compares **default** reads only. It does not try your own `read_csv` arguments.
-- It reads the whole file into memory with both engines. An 8.8 MB file with 1.1 million cells takes about 2 seconds.
+- It compares **default** reads, plus its own suggestion with `--suggest`. It does not try your own `read_csv` arguments.
+- It reads the whole file into memory with both engines. An 8.8 MB file with 1.1 million cells takes about 2 seconds. `--suggest` reads files that differ a second time.
 - It is built for UTF-8, comma-separated files with a header row. Other files are still read, but the report may only say that the engines disagree on the file's structure.
 - It does not catch the case where both engines change the text the same way (for example both read `007` as `7`).
 
