@@ -217,6 +217,50 @@ def _spaces_lines(path, rows):
         return [number for number, line in enumerate(stream, 1) if number in starts and '"' not in line]
 
 
+def _ignored_lines(path, rows, skipped_rows, comment, header_found):
+    """Return the start lines of the records DuckDB skipped as comments, and of those it skipped at the top.
+
+    skipped_rows, comment: what DuckDB detected. pandas skips neither kind, only blank lines.
+    """
+    comments = []
+    if comment == "#" and rows:
+        starts = {start for start, _, _ in rows}
+        with open(path, encoding="utf-8-sig", newline="") as stream:
+            comments = [number for number, line in enumerate(stream, 1) if number in starts and line.lstrip(" ").startswith("#")]
+    skipped = [(start, fields[0]) for start, fields, _ in rows[:skipped_rows] if fields and start not in comments]
+    # If DuckDB found no header, a skipped top line not written as a comment is the file's own header.
+    # The later rows that do not fit it are then the cause to report.
+    if skipped and not header_found and not skipped[0][1].lstrip(" ").startswith("#"):
+        skipped = []
+    return comments, [start for start, _ in skipped]
+
+
+def _trailing_comma_cause(rows, structure, skipped_rows, ignored):
+    """Name the rows whose extra commas at the end make pandas fail, or return None.
+
+    skipped_rows: how many records DuckDB skipped at the top. ignored: the lines from _ignored_lines.
+    """
+    records = [(start, fields) for start, fields, _ in rows if fields and start not in ignored]
+    # pandas expects the width of the header or, if it is longer, of the first data row.
+    expected = re.search(r"Expected (\d+) fields", structure["pandas"]["error"])
+    if not records or not expected or int(expected[1]) < len(records[0][1]):
+        return None
+    width, columns = int(expected[1]), len(structure["duckdb"]["columns"])
+    longer = [(start, len(fields)) for start, fields in records if len(fields) > width and not any(fields[width:])]
+    if not longer:
+        return None
+    if columns == width:
+        effect = "DuckDB drops it"
+    elif columns == 1:
+        effect = "DuckDB reads each line as one column"
+    elif 0 < skipped_rows < len(rows) and not ignored:
+        effect = f"DuckDB skips the header and starts reading at line {rows[skipped_rows][0]}"
+    else:
+        return None
+    return (f"rows with extra commas at the end: {len(longer)}, first at line {longer[0][0]} "
+            f"({longer[0][1]} fields instead of {width}); pandas stops at the extra field, {effect}")
+
+
 def _resplit_line(rows, other_rows, structure, header_found):
     """Return the first line whose fields split differently in other_rows, the same file read by another quote rule.
 
@@ -261,11 +305,12 @@ def _spaces_header_line(rows, structure):
     return rows[position][0] if 0 <= position < header else None
 
 
-def _blocking_causes(path, rows, structure, resplit, header_found, quote_rule):
-    """Name the quote, line ending, blank line, header or field count problems behind a blocked comparison.
+def _blocking_causes(path, rows, structure, resplit, header_found, quote_rule, comments, skipped):
+    """Name the quote, line ending, skipped line, header or field count problems behind a blocked comparison.
 
     resplit: DuckDB split the fields by other rules, so field counts of the comma-separated rows explain nothing.
     quote_rule: a quote rule is already named, which also explains field counts and a quote only pandas leaves open.
+    comments, skipped: the lines only DuckDB skips, from _ignored_lines. The header and field counts leave them out.
     """
     causes = []
     records = [row for row in rows if row[1]]
@@ -276,6 +321,15 @@ def _blocking_causes(path, rows, structure, resplit, header_found, quote_rule):
         found = [f"{endings[ending]} {name}" for ending, name in (("\r\n", "CRLF"), ("\n", "LF"), ("\r", "CR")) if endings[ending]]
         if len(found) > 1:
             causes.append("mixed line endings: " + ", ".join(found))
+    if comments:
+        causes.append(f"lines starting with '#': {len(comments)}, first at line {comments[0]}; "
+                      "DuckDB skips them as comments, pandas does not")
+    ignored = {*comments, *skipped}
+    records = [row for row in records if row[0] not in ignored]
+    if skipped:
+        first_read = f"starts reading at line {records[0][0]}" if records else "reads no line"
+        causes.append(f"DuckDB {first_read}: it skips {len(skipped)} earlier line(s) that pandas does not skip, "
+                      f"first at line {skipped[0]}")
     if not records:
         return causes
     header_line, header, _ = records[0]
@@ -285,6 +339,8 @@ def _blocking_causes(path, rows, structure, resplit, header_found, quote_rule):
             causes.append(f"line {spaces_line} holds only spaces or tabs: pandas skips it, DuckDB reads it as the header")
         elif not header_found:
             causes.append(f"DuckDB found no header and read line {header_line} as data")
+    elif ignored and not header_found and structure["duckdb"]["rows"] == len(records):
+        causes.append(f"DuckDB found no header and read line {header_line} as data")
     if resplit or quote_rule:
         return causes
     if "column counts differ" in structure["problems"]:
@@ -321,14 +377,15 @@ def _duckdb_read(path):
 
 
 def _duckdb_read_pattern(pattern):
-    """Return the relation, its rows, and the delimiter, header and escape character DuckDB detected."""
+    """Return the relation, its rows, and what DuckDB detected: delimiter, header, escape, skipped records, comment."""
     relation = duckdb.read_csv(pattern)
     rows = relation.fetchall()
     try:
-        delimiter, header_found, escape = duckdb.execute("SELECT Delimiter, HasHeader, Escape FROM sniff_csv(?)", [pattern]).fetchall()[0]
+        delimiter, header_found, escape, skipped, comment = duckdb.execute(
+            "SELECT Delimiter, HasHeader, Escape, SkipRows, Comment FROM sniff_csv(?)", [pattern]).fetchall()[0]
     except duckdb.Error:
-        delimiter, header_found, escape = None, True, None
-    return relation, rows, delimiter if len(relation.columns) > 1 else None, header_found, escape
+        delimiter, header_found, escape, skipped, comment = None, True, None, 0, None
+    return relation, rows, delimiter if len(relation.columns) > 1 else None, header_found, escape, skipped, comment
 
 
 def inspect(path, all_cells=False):
@@ -343,7 +400,8 @@ def inspect(path, all_cells=False):
     structure = report["structure"]
     frame = relation = None
     header_found = True
-    escape = None
+    escape = comment = None
+    skipped_rows = 0
     try:
         raw_rows = _raw_rows(path)
     except (OSError, UnicodeError, csv.Error):
@@ -357,7 +415,7 @@ def inspect(path, all_cells=False):
         if isinstance(exc, pd.errors.EmptyDataError) and not any(fields for _, fields, _ in raw_rows):
             structure["problems"].append("the file has no header and no data rows")
     try:
-        relation, duck_rows, delimiter, header_found, escape = _duckdb_read(path)
+        relation, duck_rows, delimiter, header_found, escape, skipped_rows, comment = _duckdb_read(path)
         duck_types = [str(t) for t in relation.types]
         structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns), delimiter=delimiter)
     except Exception as exc:
@@ -365,6 +423,7 @@ def inspect(path, all_cells=False):
         structure["problems"].append("DuckDB read failed")
         relation = None  # read_csv 是延後執行，錯誤可能到 fetchall 才出現
     other_delimiter = structure["duckdb"]["delimiter"] not in {None, ","}
+    comments, skipped = _ignored_lines(path, raw_rows, skipped_rows, comment, header_found)
     dropped = _dropped_field_lines(path, raw_rows)
     dropped_problem = ("blank line before a row that starts with a comma: with CR line endings pandas drops "
                        f"the empty first field, DuckDB keeps it; rows: {len(dropped)}, first at line {next(iter(dropped))}") if dropped else None
@@ -375,7 +434,11 @@ def inspect(path, all_cells=False):
         quote_rule = False
         if raw_rows and relation is not None and not other_delimiter:
             quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape)
-        structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule)
+        structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule, comments, skipped)
+        if frame is None and relation is not None and not other_delimiter and not quote_rule:
+            trailing_comma = _trailing_comma_cause(raw_rows, structure, skipped_rows, {*comments, *skipped})
+            if trailing_comma:
+                structure["problems"].append(trailing_comma)
         return report
     if len(frame.columns) != len(relation.columns):
         structure["problems"].append("column counts differ")
@@ -385,6 +448,9 @@ def inspect(path, all_cells=False):
         structure["blocking"] = True
     if len(frame) != len(duck_rows):
         structure["problems"].append("row counts differ")
+        structure["blocking"] = True
+    # Equal row counts do not line up when DuckDB drops a comment among the data but keeps the header as a row.
+    if comments and comments[-1] > next(start for start, fields, _ in raw_rows if fields):
         structure["blocking"] = True
     shift = _index_fields([(start, fields if start not in dropped else fields[1:] if dropped[start] else [], ending)
                            for start, fields, ending in raw_rows])
@@ -396,7 +462,7 @@ def inspect(path, all_cells=False):
     if raw_rows and (structure["blocking"] or shift) and not other_delimiter:
         quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape)
     if structure["blocking"]:
-        structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule)
+        structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule, comments, skipped)
         return report
     if list(frame.columns) != list(relation.columns):
         structure["problems"].append("column names differ")

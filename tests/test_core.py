@@ -628,3 +628,110 @@ def test_spaces_lines_in_one_column_file_are_named(tmp_path, newline, text, coun
         "row counts differ",
         f"lines of only spaces or tabs: {count}, first at line {first}; "
         "pandas skips them, DuckDB reads each as a row in a one-column file"]
+
+
+COMMENTS = "lines starting with '#': {}, first at line {}; DuckDB skips them as comments, pandas does not"
+SKIPPED = "DuckDB starts reading at line {}: it skips {} earlier line(s) that pandas does not skip, first at line {}"
+NO_HEADER = "DuckDB found no header and read line {} as data"
+TRAILING_COMMA = "rows with extra commas at the end: {}, first at line {} ({} fields instead of {}); pandas stops at the extra field, {}"
+DROPS_FIELD = "DuckDB drops it"
+ONE_COLUMN = "DuckDB reads each line as one column"
+
+
+def write_csv(path, text, newline):
+    path.write_bytes(text.replace("\n", newline).encode())
+    return path
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,rows,note", [
+    ("a,b\n1,x\n2,y,\n", 2, TRAILING_COMMA.format(1, 3, 3, 2, DROPS_FIELD)),
+    ('a,b\n1,"p\nq"\n\n2,y,\n3,z,\n', 3, TRAILING_COMMA.format(2, 5, 3, 2, DROPS_FIELD)),
+    ("a\nx\ny,\n", 2, TRAILING_COMMA.format(1, 3, 2, 1, DROPS_FIELD)),
+    ("a,b,\n1,x,\n2,y,,\n", 2, TRAILING_COMMA.format(1, 3, 4, 3, DROPS_FIELD)),
+    ("a,b\n1,x\n2,y,\n3,z\n4,w,,\n", 4, TRAILING_COMMA.format(2, 3, 3, 2, ONE_COLUMN)),
+    ("a,b\n1,x,\n2,y,,\n3,z\n", 3, TRAILING_COMMA.format(1, 3, 4, 3, ONE_COLUMN)),
+    ("a,b\n1,x\n2,y,,\n", 1, TRAILING_COMMA.format(1, 3, 4, 2, "DuckDB skips the header and starts reading at line 3")),
+], ids=["last-row", "after-multiline-and-blank", "one-column", "header-too", "one-column-fallback", "first-row-too", "header-lost"])
+def test_trailing_comma_that_stops_pandas_is_named(tmp_path, newline, text, rows, note):
+    structure = inspect(write_csv(tmp_path / "comma.csv", text, newline))["structure"]
+    assert structure["pandas"]["error"].startswith("ParserError")
+    assert structure["duckdb"]["rows"] == rows
+    assert (structure["blocking"], structure["problems"]) == (True, ["pandas read failed", note])
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,rows,problems", [
+    ("a,b\n1,x\n# end\n", (2, 1), ["row counts differ", COMMENTS.format(1, 3)]),
+    ("a,b\n#1,x\n\n# n, m\n2,y\n", (3, 1), ["row counts differ", COMMENTS.format(2, 2)]),
+    ("a,b\n # n\n1,x\n # m\n", (3, 1), ["row counts differ", COMMENTS.format(2, 2)]),
+    ('a,b\n"# q",1\n# n\n2,3\n', (3, 2), ["row counts differ", COMMENTS.format(1, 3)]),
+    ("a,b,\n# n\n1,x,\n", (2, 1), ["row counts differ", COMMENTS.format(1, 2)]),
+    ("# n, m, o\na,b\n1,x\n2,y\n", (3, 2), ["column counts differ", "row counts differ", COMMENTS.format(1, 1)]),
+    ("#a,b\n# n\n2,y\n", (2, 1), ["row counts differ", COMMENTS.format(2, 1), NO_HEADER.format(3)]),
+    ("a,b\n# n\n1,x\n2,y,\n", (None, 2), ["pandas read failed", COMMENTS.format(1, 2),
+                                          TRAILING_COMMA.format(1, 4, 3, 2, DROPS_FIELD)]),
+    ("a;b\n# n\n1;x\n", (2, 1), ["column counts differ", "row counts differ", COMMENTS.format(1, 2)]),
+], ids=["last-line", "several", "indented", "quoted-hash-is-data", "trailing-commas", "above-header", "commented-header",
+        "trailing-comma-row", "other-delimiter"])
+def test_comment_lines_only_duckdb_skips_are_named(tmp_path, newline, text, rows, problems):
+    structure = inspect(write_csv(tmp_path / "comment.csv", text, newline))["structure"]
+    assert (structure["pandas"]["rows"], structure["duckdb"]["rows"]) == rows
+    assert (structure["blocking"], structure["problems"]) == (True, problems)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,rows", [
+    ("1,2\n# c\n3,4\n", 2),
+    ("1,x\n # s\n", 1),
+    ("a,b,\n# note\n", 1),
+], ids=["numeric-header", "indented", "header-only"])
+def test_comment_line_and_lost_header_are_not_compared_out_of_step(tmp_path, newline, text, rows):
+    """DuckDB drops the comment but keeps the header as data, so equal row counts hide shifted rows."""
+    report = inspect(write_csv(tmp_path / "comment.csv", text, newline))
+    structure = report["structure"]
+    assert structure["pandas"]["rows"] == structure["duckdb"]["rows"] == rows
+    assert (structure["blocking"], structure["problems"]) == (True, [COMMENTS.format(1, 2), NO_HEADER.format(1)])
+    assert report["columns"] == []
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,problems", [
+    ("# note\na,b\n1,x\n2,y\n", ["column counts differ", "row counts differ", INDEX_PROBLEM.format(1), SKIPPED.format(2, 1, 1)]),
+    ("\n# n1\n\n# n2\na,b\n1,x\n2,y\n", ["pandas read failed", SKIPPED.format(5, 2, 2)]),
+    ("# note\n1,2\n3,4\n", ["column counts differ", INDEX_PROBLEM.format(1), SKIPPED.format(2, 1, 1), NO_HEADER.format(2)]),
+], ids=["comment", "comments-and-blanks", "numeric-header"])
+def test_lines_duckdb_skips_at_the_top_are_named(tmp_path, newline, text, problems):
+    structure = inspect(write_csv(tmp_path / "top.csv", text, newline))["structure"]
+    assert (structure["blocking"], structure["problems"]) == (True, problems)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,rows,problems", [
+    ("a,b\n# note\n", (1, 0), ["row counts differ", COMMENTS.format(1, 2)]),
+    ("a,b\n#", (1, 0), ["row counts differ", COMMENTS.format(1, 2)]),
+    ("# note\na,b\n", (1, 0), ["column counts differ", "row counts differ", INDEX_PROBLEM.format(1), SKIPPED.format(2, 1, 1)]),
+    ("# n1\n# n2\na,b\n", (None, 0), ["pandas read failed", SKIPPED.format(3, 2, 1)]),
+], ids=["comment-below", "bare-hash", "comment-above", "two-above"])
+def test_header_only_file_with_comments_explains_row_counts(tmp_path, newline, text, rows, problems):
+    structure = inspect(write_csv(tmp_path / "header.csv", text, newline))["structure"]
+    assert (structure["pandas"]["rows"], structure["duckdb"]["rows"]) == rows
+    assert structure["duckdb"]["columns"] == ["a", "b"]
+    assert (structure["blocking"], structure["problems"]) == (True, problems)
+
+
+@pytest.mark.parametrize("text", ["#a,b\n#1,x\n2,y\n", "a,b\n1,#x\n2,y # z\n", 'a,b\n1,"p\n# q"\n2,y\n', "a\n# n\nx\n", "#a,b\n"],
+                         ids=["same-width", "inside-field", "inside-quotes", "one-column", "header-only"])
+def test_hash_that_both_engines_read_as_data_is_not_called_a_comment(tmp_path, text):
+    report = inspect(write_csv(tmp_path / "hash.csv", text, "\n"))
+    assert report["structure"]["problems"] == []
+    assert {column["kind"] for column in report["columns"]} == {"equal"}
+
+
+def test_comment_lines_in_gzip_file_do_not_break_the_report(tmp_path):
+    import gzip
+
+    path = tmp_path / "comment.csv.gz"
+    path.write_bytes(gzip.compress(b"a,b\n# n\n1,x\n"))
+    structure = inspect(path)["structure"]
+    assert (structure["blocking"], structure["problems"]) == (True, ["row counts differ"])
