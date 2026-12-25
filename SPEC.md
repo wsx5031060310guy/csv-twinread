@@ -9,12 +9,12 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
 ## Scope
 
 **In scope:**
-- Command `twinread PATH [PATH ...]`, with options `--json`, `--all`, `--version`, and `-h`/`--help`. `--json` and `--all` are off by default.
-- Both engines use defaults only: `pandas.read_csv(path)` and `duckdb.read_csv(path)`, passing no arguments. The goal is specifically to compare "default behavior".
+- Command `twinread PATH [PATH ...]`, with options `--json`, `--all`, `--suggest`, `--version`, and `-h`/`--help`. `--json`, `--all` and `--suggest` are off by default.
+- The comparison uses defaults only in both engines: `pandas.read_csv(path)` and `duckdb.read_csv(path)`, passing no arguments. The goal is specifically to compare "default behavior". Only `--suggest` reads the file again with arguments (section 7).
 - Output must include the pandas, DuckDB, and Python versions used for the run.
 
 **Out of scope (v1):**
-- MCP server, automatic fixing of read arguments, GUI, cloud service.
+- MCP server, rewriting the user's CSV or code, GUI, cloud service.
 - A third engine (polars, etc.).
 - Searching folders or expanding wildcards. The shell and pre-commit do that.
 - Checking cases where "both sides read the same value, but both differ from the raw text" (for example, both sides reading 007 as 7). To be added later.
@@ -28,6 +28,7 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
 - Commit `uv.lock`. The versions resolved in the lockfile must be pandas 3.1.2 and duckdb 2.0.1 (the expected test results were measured directly with these two versions).
 - Files:
   - `src/twinread/core.py`: reading, comparison, and generating the report data structure.
+  - `src/twinread/suggest.py`: building and checking the `--suggest` read code.
   - `src/twinread/cli.py`: argparse, text and JSON output, exit codes.
   - `src/twinread/__init__.py`: reads the version number from package metadata (set in `pyproject.toml`).
   - `.pre-commit-hooks.yaml`: one pre-commit hook, `csv-twinread`, which runs the installed command on CSV files. Its default `args` is `--`, so file names that start with a hyphen are not read as options.
@@ -228,6 +229,25 @@ One path produces exactly the output described above. With two or more paths:
 }
 ```
 
+### 7. Suggested Reads (`--suggest`)
+
+`--suggest` adds one suggestion per compared file. It never changes the exit code, the rest of the report or the CSV file. Without the option, text and JSON output have no trace of it.
+
+- Only `value` and `missing` columns are changed. pandas gets `dtype={name: str}`, `keep_default_na=False` and `na_values=['']`; DuckDB gets `dtype={name: 'VARCHAR'}`. Each engine gets its own name for the column.
+- Paths and column names are written as Python string literals (`repr`). The DuckDB path is escaped as in section 1.
+- Before printing, read the file again with both engines and compare every cell of every column by the rules of section 3. The arguments of this read and the printed code come from the same values.
+
+`suggestion` in the JSON report always has `status`, `reason`, `columns`, `pandas`, `duckdb` and `verification`:
+
+| `status` | When | Text report |
+|---|---|---|
+| `suggested` | Both reads ran. `pandas` and `duckdb` hold the code; `verification` holds `cells_before`, `cells_after` and `columns_after` | Both snippets, then `Verified by reading the file again: N cells differ (was M)`. If N is not 0, a `Not fixed:` line names the columns |
+| `nothing_to_fix` | No `value` or `missing` column | `Suggestion: nothing to fix`; if the column names differ, it says so |
+| `blocked` | A structure problem other than differing column names (exit code 1 or 2), repeated column names, or a POSIX path with both a backslash and a glob character, which DuckDB cannot open directly | `No suggestion. Fix this first: ...` |
+| `failed` | The second read raised an error or returned different row or column counts | `No suggestion. Reading the flagged columns as text failed: ...` |
+
+Code and `verification` are `null` unless `status` is `suggested`. Repeated names alone keep exit code 1. With several files, each compared file has its own suggestion; an unreadable file has none.
+
 ## Acceptance: Test Fixtures and Expected Results (Measured with pandas 3.1.2, duckdb 2.0.1)
 
 Test fixtures live in `tests/fixtures/`. Tests must verify the table below column by column, not just the exit code.
@@ -275,4 +295,3 @@ Also test:
 - Checking where "both sides differ from the raw text".
 - polars.
 - Chunking for large files.
-- Hints suggesting which read arguments to use to fix issues, such as `dtype={"zip": str}`, `keep_default_na=False`, `all_varchar=true`.

@@ -46,11 +46,19 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
 
    Decide which engine is right **by comparing against `raw`**, not by trusting either engine. Run again with `--all --json` when you need every differing cell in `columns[].cells`; without `--all`, that field is `null`.
 
-4. Fix the read in the code you keep: set the column type and the missing-value markers yourself rather than relying on defaults.
+4. With a version newer than 0.2.1, let twinread write the fix: `twinread path/to/file.csv --suggest --json`. Read `suggestion` in the report:
+   - `status: "suggested"`: `pandas` and `duckdb` hold runnable code that reads the flagged columns as text. twinread already ran both reads. Only call the columns fixed if `verification.cells_after` is 0; otherwise `verification.columns_after` lists the columns that still differ.
+   - `status: "blocked"`: there is no code. Fix what `reason` names first, for example repeated column names or a semicolon delimiter.
+   - `status: "nothing_to_fix"`: no cells differ.
+   - `status: "failed"`: the suggested reads did not work; `reason` has the error.
+
+   The exit code is the same with and without `--suggest`, so it is still 1 when there is a suggestion.
+
+5. Or fix the read yourself, for example when a column should not be text: set the column type and the missing-value markers yourself rather than relying on defaults.
    - pandas: `dtype={"zip": str}`, `keep_default_na=False, na_values=[""]`, `dtype={"id": "Int64"}`.
    - DuckDB (Python API): `dtype={"zip": "VARCHAR"}`, `na_values=["", "NA"]`, `date_format="%m/%d/%Y"`, `all_varchar=True`.
 
-5. Columns with kind `type` hold the same values in different types, for example text against `DATE`, or `yes` against `True`. They only matter if the code depends on the type, such as string methods on a date column.
+6. Columns with kind `type` hold the same values in different types, for example text against `DATE`, or `yes` against `True`. They only matter if the code depends on the type, such as string methods on a date column.
 
 ## Report to the user
 
