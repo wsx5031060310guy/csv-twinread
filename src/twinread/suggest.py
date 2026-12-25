@@ -25,22 +25,22 @@ def _code(module, alias, result, path, options):
     return "\n".join([statement, "", f"{result} = {alias}.read_csv(", *(f"    {argument}," for argument in arguments), ")"])
 
 
-def _repeated_names(path):
+def _repeated_names(path, delimiter):
     """Return the non-empty header names that occur more than once."""
-    header = pd.read_csv(path, header=None, nrows=1, dtype=str, keep_default_na=False).iloc[0].tolist()
+    header = pd.read_csv(path, sep=delimiter, header=None, nrows=1, dtype=str, keep_default_na=False).iloc[0].tolist()
     return [name for name in dict.fromkeys(header) if name and header.count(name) > 1]
 
 
 def _blockers(report):
     """Return what must be fixed in the file before read arguments can help."""
     path, structure = report["file"], report["structure"]
-    delimiter = structure["duckdb"]["delimiter"]
+    delimiter, given_delimiter = structure["duckdb"]["delimiter"], report.get("delimiter", ",")
     blockers = [problem for problem in structure["problems"] if problem != "column names differ"]
     blockers += [f"{engine}: {structure[engine]['error']}" for engine in ("pandas", "duckdb") if structure[engine]["error"]]
-    if delimiter not in {None, ","}:
+    if delimiter not in {None, given_delimiter}:
         blockers.append(f"DuckDB split fields on {delimiter!r}, pandas on ','")
     if not structure["blocking"] and "column names differ" in structure["problems"]:
-        repeated = _repeated_names(path)
+        repeated = _repeated_names(path, given_delimiter)
         if repeated:
             blockers.append("column names are repeated: " + ", ".join(map(repr, repeated)))
     return blockers
@@ -92,6 +92,9 @@ def suggest(report):
     pandas_options = {"dtype": {column["pandas_name"]: str for column in flagged},
                       "keep_default_na": False, "na_values": [""]}
     duckdb_options = {"dtype": {column["duckdb_name"]: "VARCHAR" for column in flagged}}
+    if "delimiter" in report:
+        pandas_options = {"sep": report["delimiter"], **pandas_options}
+        duckdb_options = {"delimiter": report["delimiter"], **duckdb_options}
     try:
         counts = _count_differences(path, pandas_options, duckdb_path, duckdb_options)
     except Exception as exc:

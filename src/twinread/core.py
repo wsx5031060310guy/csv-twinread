@@ -1,4 +1,4 @@
-"""Compare the two engines' unmodified CSV reads."""
+"""Compare the two engines' CSV reads: unmodified, or with one given delimiter."""
 
 from collections import Counter
 import csv
@@ -22,6 +22,8 @@ from . import __version__
 
 NUMBER_TEXT = re.compile(r"^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 BACKSLASH = re.compile(r'\\(["\\])?')
+NOT_UTF8 = "File is not valid UTF-8"
+COMPRESSED = (".gz", ".bz2", ".zip", ".xz", ".zst", ".tar", ".tgz", ".tbz2", ".txz")
 TRUE_TEXT = {"true", "t", "yes", "y", "1"}
 FALSE_TEXT = {"false", "f", "no", "n", "0"}
 
@@ -138,7 +140,12 @@ def _category(name, engine):
     return "other"
 
 
-def _raw_rows(path, skipinitialspace=False, escaped_quotes=False):
+def _whitespace(delimiter):
+    """Return the characters pandas treats as white space when it looks for blank lines."""
+    return " \t".replace(delimiter, "")
+
+
+def _raw_rows(path, delimiter=",", skipinitialspace=False, escaped_quotes=False):
     """Return (start line, fields, line ending) per record; blank lines have no fields.
 
     Lines of only spaces and tabs before the header count as blank, because pandas skips them. Quoted spaces do not.
@@ -163,13 +170,13 @@ def _raw_rows(path, skipinitialspace=False, escaped_quotes=False):
             except OverflowError:
                 field_limit //= 10
         with open(path, encoding="utf-8-sig", newline="") as stream:
-            reader = csv.reader(lines(stream), skipinitialspace=skipinitialspace,
+            reader = csv.reader(lines(stream), delimiter=delimiter, skipinitialspace=skipinitialspace,
                                 escapechar="\\" if escaped_quotes else None, doublequote=not escaped_quotes)
             previous_line = 0
             for fields in reader:
                 start = previous_line + 1
                 previous_line = reader.line_num
-                if not header_seen and start == previous_line and not last_line.strip(" \t\r\n"):
+                if not header_seen and start == previous_line and not last_line.strip(_whitespace(delimiter) + "\r\n"):
                     fields = []
                 header_seen = header_seen or bool(fields)
                 ending = last_line[len(last_line.rstrip("\r\n")):]
@@ -188,22 +195,23 @@ def _index_fields(rows):
     return max(widths[1] - widths[0], 0) if len(widths) > 1 else 0
 
 
-def _dropped_field_lines(path, rows):
+def _dropped_field_lines(path, rows, delimiter):
     """Map the start line of each record whose empty first field pandas drops to whether anything is left of it.
 
-    It does so when a CR line ending follows a blank line and the next record starts with a comma.
-    pandas then skips a record with nothing left, such as a lone comma, as a blank line.
+    It does so when a CR line ending follows a blank line and the next record starts with the delimiter.
+    pandas then skips a record with nothing left, such as a lone delimiter, as a blank line.
     """
     if not any(ending == "\r" for _, _, ending in rows):
         return {}
     starts = {start for start, _, _ in rows}
+    spaces = _whitespace(delimiter)
     dropped = {}
     previous = ""
     with open(path, encoding="utf-8-sig", newline="") as stream:
         for number, line in enumerate(stream, 1):
-            if (line.startswith(",") and previous.endswith("\r") and not previous.strip(" \t\r")
+            if (line.startswith(delimiter) and previous.endswith("\r") and not previous.strip(spaces + "\r")
                     and number in starts and number - 1 in starts):
-                dropped[number] = bool(line[1:].strip(" \t\r\n"))
+                dropped[number] = bool(line[1:].strip(spaces + "\r\n"))
             previous = line
     return dropped
 
@@ -234,15 +242,18 @@ def _resplit_line(rows, other_rows, structure, header_found):
     return next((plain[0] for plain, other in zip(shape(rows), shape(other_rows)) if plain != other), None)
 
 
-def _add_quote_rule(path, rows, structure, header_found, escape):
+def _add_quote_rule(path, rows, structure, header_found, escape, delimiter):
     """Name the quote rule that makes DuckDB split the fields differently from pandas; return whether one was found."""
-    if escape == "\\":
-        line = _resplit_line(rows, _raw_rows(path, escaped_quotes=True), structure, header_found)
+    # csv.reader rejects a delimiter that is also its escape character, or a space together with skipinitialspace.
+    if escape == "\\" and delimiter != "\\":
+        line = _resplit_line(rows, _raw_rows(path, delimiter, escaped_quotes=True), structure, header_found)
         if line is not None:
             structure["problems"].append("backslash before a quote: DuckDB reads it as an escaped quote, "
                                          f"pandas ends the field there; first at line {line}")
             return True
-    line = _resplit_line(rows, _raw_rows(path, skipinitialspace=True), structure, header_found)
+    if delimiter == " ":
+        return False
+    line = _resplit_line(rows, _raw_rows(path, delimiter, skipinitialspace=True), structure, header_found)
     if line is not None:
         structure["problems"].append("spaces before an opening quote: pandas does not treat the field as quoted, "
                                      f"DuckDB does; first at line {line}")
@@ -305,34 +316,61 @@ def _blocking_causes(path, rows, structure, resplit, header_found, quote_rule):
     return causes
 
 
+def _encoding_problem(path):
+    """Return where a file stops being valid UTF-8, or None.
+
+    A compressed file is skipped: the engines decompress it, so positions in the file itself mean nothing.
+    """
+    if path.lower().endswith(COMPRESSED):
+        return None
+    try:
+        with open(path, "rb") as stream:
+            data = stream.read()
+        data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        line = len(re.findall(rb"\r\n|\r|\n", data[:exc.start])) + 1
+        problem = f"{NOT_UTF8}: the first invalid byte is 0x{data[exc.start]:02x} at byte offset {exc.start} (line {line})"
+        # A UTF-32 mark also starts with FF FE.
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")) and not data.startswith(b"\xff\xfe\x00\x00"):
+            problem += "; the file starts with a UTF-16 byte order mark, so it is UTF-16"
+        return problem
+    except OSError:
+        pass
+    return None
+
+
 def _duckdb_path(path):
     if os.name == "nt":
         return glob.escape(PureWindowsPath(path).as_posix())
     return path if "\\" in path else glob.escape(path)
 
 
-def _duckdb_read(path):
+def _duckdb_read(path, given_delimiter):
     if os.name != "nt" and "\\" in path and any(char in path for char in "*?["):
         with tempfile.TemporaryDirectory() as directory:
             safe_path = os.path.join(directory, "source.csv")
             shutil.copyfile(path, safe_path)
-            return _duckdb_read_pattern(safe_path)
-    return _duckdb_read_pattern(_duckdb_path(path))
+            return _duckdb_read_pattern(safe_path, given_delimiter)
+    return _duckdb_read_pattern(_duckdb_path(path), given_delimiter)
 
 
-def _duckdb_read_pattern(pattern):
-    """Return the relation, its rows, and the delimiter, header and escape character DuckDB detected."""
-    relation = duckdb.read_csv(pattern)
+def _duckdb_read_pattern(pattern, given_delimiter):
+    """Return the relation, its rows, and the delimiter, header and escape character DuckDB used."""
+    relation = duckdb.read_csv(pattern) if given_delimiter is None else duckdb.read_csv(pattern, delimiter=given_delimiter)
     rows = relation.fetchall()
     try:
-        delimiter, header_found, escape = duckdb.execute("SELECT Delimiter, HasHeader, Escape FROM sniff_csv(?)", [pattern]).fetchall()[0]
+        option, values = ("", [pattern]) if given_delimiter is None else (", delim = ?", [pattern, given_delimiter])
+        delimiter, header_found, escape = duckdb.execute(
+            f"SELECT Delimiter, HasHeader, Escape FROM sniff_csv(?{option})", values).fetchall()[0]
     except duckdb.Error:
-        delimiter, header_found, escape = None, True, None
+        delimiter, header_found, escape = given_delimiter, True, None
     return relation, rows, delimiter if len(relation.columns) > 1 else None, header_found, escape
 
 
-def inspect(path, all_cells=False):
+def inspect(path, all_cells=False, delimiter=None):
+    """Compare both reads of a file. delimiter: one character for both engines, or None to keep their defaults."""
     path = str(path)
+    separator = "," if delimiter is None else delimiter
     report = {
         "file": path,
         "versions": {"pandas": pd.__version__, "duckdb": duckdb.__version__, "python": platform.python_version(), "twinread": __version__},
@@ -340,16 +378,18 @@ def inspect(path, all_cells=False):
         "columns": [],
         "summary": {"value_columns": 0, "missing_columns": 0, "type_columns": 0, "equal_columns": 0},
     }
+    if delimiter is not None:
+        report["delimiter"] = delimiter
     structure = report["structure"]
     frame = relation = None
     header_found = True
     escape = None
     try:
-        raw_rows = _raw_rows(path)
+        raw_rows = _raw_rows(path, separator)
     except (OSError, UnicodeError, csv.Error):
         raw_rows = []
     try:
-        frame = pd.read_csv(path)
+        frame = pd.read_csv(path) if delimiter is None else pd.read_csv(path, sep=delimiter)
         structure["pandas"].update(rows=len(frame), columns=list(frame.columns))
     except Exception as exc:
         structure["pandas"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
@@ -357,16 +397,22 @@ def inspect(path, all_cells=False):
         if isinstance(exc, pd.errors.EmptyDataError) and not any(fields for _, fields, _ in raw_rows):
             structure["problems"].append("the file has no header and no data rows")
     try:
-        relation, duck_rows, delimiter, header_found, escape = _duckdb_read(path)
+        relation, duck_rows, duck_delimiter, header_found, escape = _duckdb_read(path, delimiter)
         duck_types = [str(t) for t in relation.types]
-        structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns), delimiter=delimiter)
+        structure["duckdb"].update(rows=len(duck_rows), columns=list(relation.columns), delimiter=duck_delimiter)
     except Exception as exc:
         structure["duckdb"]["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
         structure["problems"].append("DuckDB read failed")
         relation = None  # read_csv 是延後執行，錯誤可能到 fetchall 才出現
-    other_delimiter = structure["duckdb"]["delimiter"] not in {None, ","}
-    dropped = _dropped_field_lines(path, raw_rows)
-    dropped_problem = ("blank line before a row that starts with a comma: with CR line endings pandas drops "
+    if structure["pandas"]["error"] or structure["duckdb"]["error"]:
+        encoding_problem = _encoding_problem(path)
+        if encoding_problem:
+            structure["problems"].append(encoding_problem)
+    if delimiter is not None and {len(side["columns"]) for side in (structure["pandas"], structure["duckdb"]) if not side["error"]} == {1}:
+        structure["problems"].append(f"only one column was read with the delimiter {delimiter!r}; check that the file uses it")
+    other_delimiter = structure["duckdb"]["delimiter"] not in {None, separator}
+    dropped = _dropped_field_lines(path, raw_rows, separator)
+    dropped_problem = (f"blank line before a row that starts with {'a comma' if separator == ',' else 'the delimiter'}: with CR line endings pandas drops "
                        f"the empty first field, DuckDB keeps it; rows: {len(dropped)}, first at line {next(iter(dropped))}") if dropped else None
     if frame is None or relation is None:
         structure["blocking"] = True
@@ -374,7 +420,7 @@ def inspect(path, all_cells=False):
             structure["problems"].append(dropped_problem)
         quote_rule = False
         if raw_rows and relation is not None and not other_delimiter:
-            quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape)
+            quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape, separator)
         structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule)
         return report
     if len(frame.columns) != len(relation.columns):
@@ -394,7 +440,7 @@ def inspect(path, all_cells=False):
         structure["problems"].append(dropped_problem)
     quote_rule = False
     if raw_rows and (structure["blocking"] or shift) and not other_delimiter:
-        quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape)
+        quote_rule = _add_quote_rule(path, raw_rows, structure, header_found, escape, separator)
     if structure["blocking"]:
         structure["problems"] += _blocking_causes(path, raw_rows, structure, other_delimiter, header_found, quote_rule)
         return report

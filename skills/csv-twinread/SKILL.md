@@ -30,13 +30,15 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
 
    With a version newer than 0.2.1 you can check several files in one run: `twinread a.csv b.csv --json`. The JSON then has `files` (one single-file report per path, or `file` and `error` if the path is unreadable) and `summary` (file counts and `exit_code`). Version 0.2.1 and older accept one path only.
 
+   For a file separated by semicolons, tabs or another character, add `--delimiter ';'` or `--delimiter tab` (version newer than 0.2.1). It applies to every file in the run. Use it when `structure.duckdb.delimiter` in the report is not a comma.
+
 2. Read the exit code. With several files it is the highest code of any file:
 
    | Code | Meaning |
    |---|---|
    | 0 | The engines agree on every value. `type`-only differences are allowed. |
    | 1 | Some columns differ, or `structure.problems` is not empty (for example, pandas shifted its columns because rows are longer than the header). |
-   | 2 | The engines could not be compared. Read `structure.problems` and the two `error` fields. |
+   | 2 | The engines could not be compared. Read `structure.problems` and the two `error` fields. If the file is not valid UTF-8, convert it to UTF-8 first; ask for its encoding instead of guessing. |
    | 3 | The path is missing or not a regular file, pandas or DuckDB is not installed, or the arguments are invalid. Read stderr; there is no JSON report for that file. With several files, the other files are still in `files`. |
    | 4 | Output failed; the report was not written successfully. |
 
@@ -48,7 +50,7 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
 
 4. With a version newer than 0.2.1, let twinread write the fix: `twinread path/to/file.csv --suggest --json`. Read `suggestion` in the report:
    - `status: "suggested"`: `pandas` and `duckdb` hold runnable code that reads the flagged columns as text. twinread already ran both reads. Only call the columns fixed if `verification.cells_after` is 0; otherwise `verification.columns_after` lists the columns that still differ.
-   - `status: "blocked"`: there is no code. Fix what `reason` names first, for example repeated column names or a semicolon delimiter.
+   - `status: "blocked"`: there is no code. Fix what `reason` names first, for example repeated column names, or a semicolon delimiter (run again with `--delimiter ';'`).
    - `status: "nothing_to_fix"`: no cells differ.
    - `status: "failed"`: the suggested reads did not work; `reason` has the error.
 

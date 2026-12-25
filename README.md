@@ -1,6 +1,6 @@
 # csv-twinread
 
-Read one CSV with **pandas** and **DuckDB**, both on their default settings, and find the cells where the two engines disagree.
+Read one CSV with **pandas** and **DuckDB**, both on their default settings (you can set the delimiter), and find the cells where the two engines disagree.
 
 Use it before you move a pipeline from pandas to DuckDB (or back), or when a number or ID from a CSV looks wrong.
 
@@ -57,6 +57,7 @@ twinread data.csv             # one line per column that differs, with its first
 twinread data.csv --json --all # include every differing cell in each column's cells array
 twinread data.csv --json      # machine-readable report (for CI and coding agents)
 twinread data.csv --suggest   # also print pandas and DuckDB reads that agree
+twinread data.csv --delimiter ';' # read a semicolon-separated file with both engines
 twinread --version            # print csv-twinread and its installed version
 ```
 
@@ -66,6 +67,7 @@ twinread --version            # print csv-twinread and its installed version
 | `--json` | off (text report) | Write a machine-readable JSON report on one line. |
 | `--all` | off (`cells` is `null`) | Fill each column's `cells` array with every `value` or `missing` cell. It affects `--json` output only. |
 | `--suggest` | off | Add [read code for both engines](#fixing-what-it-finds) that makes the flagged columns agree. Needs a version newer than 0.2.1. |
+| `--delimiter CHAR` | off (pandas uses a comma, DuckDB detects it) | Read with [this field separator](#other-delimiters) in both engines: one ASCII character, or the word `tab`. It applies to every file given. Needs a version newer than 0.2.1. |
 | `--version` | | Print the version and exit 0. |
 | `-h`, `--help` | | Print the options and exit codes, then exit 0. |
 
@@ -93,8 +95,8 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | No `value` or `missing` columns. `type`-only differences still exit 0. |
-| 1 | At least one `value` or `missing` column, column names differ, or pandas used extra leading fields as its index. |
-| 2 | The engines cannot be compared: one failed to read the file, the row or column counts differ, or DuckDB split the fields on a delimiter other than a comma. The report names mixed line endings, blank lines, or rows of uneven length when they are the likely cause. |
+| 1 | At least one `value` or `missing` column, column names differ, pandas used extra leading fields as its index, or `--delimiter` left only one column. |
+| 2 | The engines cannot be compared: one failed to read the file, the row or column counts differ, or DuckDB split the fields on a delimiter other than a comma and you did not pass `--delimiter`. The report names mixed line endings, blank lines, rows of uneven length, or [bytes that are not UTF-8](#files-that-are-not-utf-8) when they are the likely cause. |
 | 3 | Input path is missing or not a regular file, a required Python package is missing, or arguments are invalid. |
 | 4 | The report could not be written to stdout. |
 
@@ -136,6 +138,55 @@ twinread tests/fixtures/ok.csv tests/fixtures/blank_diff.csv --json
 | `summary` | File counts `files`, `agree`, `differ`, `cannot_compare` and `unreadable`, plus the overall `exit_code`. |
 
 Put options before or after all the paths, not between them. Put `--` before paths that start with a hyphen: `twinread --json -- -data.csv`. twinread does not search folders or expand wildcards itself; your shell does that for `data/*.csv`.
+
+## Other delimiters
+
+This needs a version newer than 0.2.1. Until that version is on PyPI, install from the main branch: `pip install git+https://github.com/wsx5031060310guy/csv-twinread`.
+
+By default pandas splits fields on commas only, while DuckDB detects the delimiter. The engines then return different columns, and twinread cannot compare them. The last line of the text report is the command to run next:
+
+```console
+$ printf 'zip;name\n02134;Mei\n' > s1.csv
+$ twinread s1.csv
+s1.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.18, twinread 0.2.1
+Structure: column counts differ
+Structure: DuckDB split fields on ';', pandas on ','
+Rows: pandas 1, DuckDB 1; columns: pandas 1, DuckDB 2
+Try: twinread --delimiter ';' s1.csv
+$ twinread --delimiter ';' s1.csv
+s1.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.18, twinread 0.2.1
+Rows: pandas 1, DuckDB 1; columns: pandas 2, DuckDB 2
+zip: int64 vs VARCHAR (value); missing=0, value=1; first row=1, line=2, raw='02134', pandas=2134, DuckDB='02134'
+```
+
+The first command exits **2**, the second **1**.
+
+- `CHAR` is one ASCII character, or the word `tab`. Quote characters such as `;` and `|` for your shell. An empty value, several characters, a double quote, a line break or a non-ASCII character exits 3.
+- Both engines and the raw text use the same delimiter. A delimiter inside a quoted field stays part of the field.
+- With several files, the same delimiter applies to every file. Check comma and semicolon files in separate runs.
+- With `--suggest`, the code has `sep=` for pandas and `delimiter=` for DuckDB, and is checked by reading the file again as usual.
+- If only one column is read, the report says so and the exit code is 1, because the file probably uses another delimiter.
+- With `--json`, each compared file's report has one more field, `delimiter`. JSON reports do not include the `Try:` line; read `structure.duckdb.delimiter` instead.
+- There is no `Try:` line when the file has a single data row and both engines agree on it with the detected delimiter.
+
+## Files that are not UTF-8
+
+twinread cannot compare a file in another encoding, because DuckDB and pandas read UTF-8 by default. It exits **2**, names the first invalid byte, and shows how to convert the file. Here `big5.csv` holds the Big5 bytes of `name,city` and `Mei,台北`:
+
+```console
+$ twinread big5.csv
+big5.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.18, twinread 0.2.1
+Structure: pandas read failed
+Structure: DuckDB read failed
+Structure: File is not valid UTF-8: the first invalid byte is 0xa5 at byte offset 14 (line 2)
+pandas: UnicodeDecodeError: 'utf-8' codec can't decode byte 0xa5 in position 0: invalid start byte
+duckdb: InvalidInputException: Invalid Input Error: CSV Error on Line: 2
+Rows: pandas None, DuckDB None; columns: pandas 0, DuckDB 0
+Convert the file to UTF-8 first. Replace ENCODING with the file's real encoding; twinread does not guess it:
+iconv -f ENCODING -t UTF-8 big5.csv > big5.utf8.csv
+```
+
+Byte offsets start at 0 and count from the start of the file; the position in the pandas message does not. twinread does not guess the encoding. Only a UTF-16 byte order mark is named, because the file itself states it. Compressed files are not checked for this.
 
 ## pre-commit
 
@@ -202,7 +253,7 @@ This example exits **1**: a suggestion never changes the exit code, and twinread
 - Only `value` and `missing` columns are read as text. Other columns keep the types each engine picks, so numbers that already agree stay numbers.
 - pandas also gets `keep_default_na=False, na_values=['']`, so in every column only an empty field is missing, as in DuckDB.
 - Before it prints the code, twinread reads the file again with exactly those arguments and compares every cell. If cells still differ, the last line starts with `Not fixed:` and names their columns.
-- If the file's structure is the problem, such as repeated column names, a semicolon delimiter or uneven rows, there is no code. The last line starts with `No suggestion.` and says what to fix first.
+- If the file's structure is the problem, such as repeated column names, a semicolon delimiter without `--delimiter`, or uneven rows, there is no code. The last line starts with `No suggestion.` and says what to fix first.
 - If no cells differ, it prints `Suggestion: nothing to fix`.
 
 With `--json`, each compared file's report has one more field, `suggestion`:
@@ -247,9 +298,9 @@ The test suite compares output from pandas 3.1.2 and DuckDB 2.0.1. There is no J
 
 ## Limits
 
-- It compares **default** reads, plus its own suggestion with `--suggest`. It does not try your own `read_csv` arguments.
+- It compares **default** reads, plus its own suggestion with `--suggest`. The only `read_csv` argument you can set is the delimiter, with `--delimiter`.
 - It reads the whole file into memory with both engines. An 8.8 MB file with 1.1 million cells takes about 2 seconds. `--suggest` reads files that differ a second time.
-- It is built for UTF-8, comma-separated files with a header row. Other files are still read, but the report may only say that the engines disagree on the file's structure.
+- It is built for UTF-8 files with a header row, separated by commas or by the `--delimiter` character. Other files are still read, but the report may only say that the engines disagree on the file's structure.
 - It does not catch the case where both engines change the text the same way (for example both read `007` as `7`).
 
 ## License

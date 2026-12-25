@@ -9,8 +9,8 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
 ## Scope
 
 **In scope:**
-- Command `twinread PATH [PATH ...]`, with options `--json`, `--all`, `--suggest`, `--version`, and `-h`/`--help`. `--json`, `--all` and `--suggest` are off by default.
-- The comparison uses defaults only in both engines: `pandas.read_csv(path)` and `duckdb.read_csv(path)`, passing no arguments. The goal is specifically to compare "default behavior". Only `--suggest` reads the file again with arguments (section 7).
+- Command `twinread PATH [PATH ...]`, with options `--json`, `--all`, `--suggest`, `--delimiter CHAR`, `--version`, and `-h`/`--help`. `--json`, `--all` and `--suggest` are off by default.
+- The comparison uses defaults only in both engines: `pandas.read_csv(path)` and `duckdb.read_csv(path)`, passing no arguments. The goal is specifically to compare "default behavior". Only `--delimiter` changes these reads (section 8), and only `--suggest` reads the file again with more arguments (section 7).
 - Output must include the pandas, DuckDB, and Python versions used for the run.
 
 **Out of scope (v1):**
@@ -47,7 +47,7 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
 ### 2. Structure Check (Skips Cell-by-Cell Comparison When Blocking)
 
 The following cases must be added to `structure.problems` and set `structure.blocking` to true:
-- Either engine fails to read the file.
+- Either engine fails to read the file. If the file is not valid UTF-8, that is named too (section 9).
 - The two sides have different column counts.
 - The two sides have different row counts.
 - The column counts match, but DuckDB detected a delimiter other than the comma pandas uses (`delimiters differ`), so the columns do not line up.
@@ -195,6 +195,7 @@ The JSON (`--json`) structure is as follows:
 - Column names that start or end with whitespace are quoted.
 - `--all` does not change the text output.
 - When there are no structure problems and no `value`/`missing` columns, end with the line: `pandas and DuckDB agree on every cell.`
+- When the encoding or the delimiter blocked the comparison, the report ends with the next step (sections 8 and 9). Only the `--suggest` block comes after it.
 - Text output is in English (public tool).
 
 **Exit codes:**
@@ -203,7 +204,7 @@ The JSON (`--json`) structure is as follows:
 |---|---|
 | 0 | No `value`/`missing` columns and no structure problems. Type-only differences still exit with 0 |
 | 1 | One or more `value`/`missing` columns, or non-blocking structure problems (for example, differing column names) |
-| 2 | Structure check blocks comparison (either engine failed to read, differing column counts, differing row counts, or differing delimiters) |
+| 2 | Structure check blocks comparison (either engine failed to read, differing column counts, differing row counts, or differing delimiters without `--delimiter`) |
 | 3 | Path missing or not a regular file, pandas or DuckDB not installed, or invalid arguments |
 | 4 | Report cannot be written to stdout |
 
@@ -247,6 +248,27 @@ One path produces exactly the output described above. With two or more paths:
 | `failed` | The second read raised an error or returned different row or column counts | `No suggestion. Reading the flagged columns as text failed: ...` |
 
 Code and `verification` are `null` unless `status` is `suggested`. Repeated names alone keep exit code 1. With several files, each compared file has its own suggestion; an unreadable file has none.
+
+### 8. Delimiter (`--delimiter CHAR`)
+
+- `CHAR` is one ASCII character other than `"`, CR or LF, or the word `tab`. Anything else, including an empty value, is an invalid argument (exit code 3, nothing on stdout).
+- pandas gets `sep=CHAR`, DuckDB gets `delimiter=CHAR`, and `csv.reader` gets the same character. Every rule above that mentions a comma then applies to this character. A tab or space used as the delimiter does not count as white space when looking for blank lines.
+- With several files, the same character applies to every file.
+- The report gets a top-level field `delimiter` with the character. Without the option the field is absent, and both reads keep their defaults.
+- `structure.duckdb.delimiter` keeps its meaning: `null` for a single column.
+- If the engines that could read the file returned only one column, record `only one column was read with the delimiter ';'; check that the file uses it`. This does not block by itself, so the exit code is 1 instead of 0.
+- With `--suggest`, both snippets and the check include the delimiter.
+
+Without the option, when DuckDB detected a delimiter other than a comma, the text report ends with a command that can be pasted into a terminal, for example `Try: twinread --delimiter ';' s1.csv`. A tab is written as `tab`. The delimiter and the path are quoted for the shell, and `--` comes before a path that starts with a hyphen. The line is left out in two cases: DuckDB detected a delimiter the option does not accept, or the file has a single data row and reading it with that delimiter finds nothing to report (as in `semi.csv`). JSON has no field for this line.
+
+### 9. Files That Are Not UTF-8
+
+DuckDB and pandas read UTF-8 by default, so these files are not compared (exit code 2).
+
+- When either engine failed, decode the file's bytes as UTF-8. If that fails, record `File is not valid UTF-8: the first invalid byte is 0xa5 at byte offset 14 (line 2)`. The offset is 0-based and counts from the start of the file, including a byte order mark.
+- If the file starts with a UTF-16 byte order mark, add `; the file starts with a UTF-16 byte order mark, so it is UTF-16`. `FF FE 00 00` is a UTF-32 mark and is not called UTF-16.
+- Never guess any other encoding. The text report ends with the next step: convert to UTF-8 first, with an `iconv -f ENCODING -t UTF-8 IN > OUT` line. `ENCODING` is a placeholder for the user, also for UTF-16.
+- Skip files with a compressed file extension, because the engines decompress them first.
 
 ## Acceptance: Test Fixtures and Expected Results (Measured with pandas 3.1.2, duckdb 2.0.1)
 
