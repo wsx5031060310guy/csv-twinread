@@ -60,28 +60,25 @@ def _text(report):
     return "\n".join(lines)
 
 
-def main(argv=None):
-    parser = Parser(prog="twinread", description="Compare pandas and DuckDB default CSV reads.",
-                    epilog="Exit codes: 0 no value differences; 1 differences; 2 cannot compare; 3 bad input; 4 output failed.")
-    parser.add_argument("file", metavar="PATH", help="CSV file to compare")
-    parser.add_argument("--json", action="store_true", help="write a machine-readable JSON report")
-    parser.add_argument("--all", action="store_true", help="include every differing cell in --json output")
-    parser.add_argument("--version", action="version", version=f"csv-twinread {__version__}",
-                        help="show the version and exit")
-    args = parser.parse_args(argv)
+def _unreadable(path):
+    """Return why path cannot be read as a regular file, or None."""
     try:
-        mode = Path(args.file).stat().st_mode
-        if not stat.S_ISREG(mode):
-            parser.exit(3, f"twinread: error: cannot read {args.file}: not a regular file\n")
+        return None if stat.S_ISREG(Path(path).stat().st_mode) else "not a regular file"
     except (OSError, ValueError) as exc:
-        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
-        parser.exit(3, f"twinread: error: cannot read {args.file}: {reason}\n")
+        return exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+
+
+def _load_inspect(parser):
     try:
         from .core import inspect
     except ImportError as exc:
         dependency = exc.name or "required dependency"
         parser.exit(3, f"twinread: error: {dependency} is not installed\n")
-    report = inspect(args.file, all_cells=args.all)
+    return inspect
+
+
+def _report(inspect, path, all_cells):
+    report = inspect(path, all_cells=all_cells)
     report["tool"] = "csv-twinread"
     report["version"] = __version__
     report["libraries"] = [
@@ -99,20 +96,82 @@ def main(argv=None):
     else:
         code = 0
     summary["exit_code"] = code
+    return report
+
+
+def _warn(message):
+    try:
+        print(message, file=sys.stderr)
+    except (OSError, UnicodeError, AttributeError):
+        pass
+
+
+def _write(output):
+    """Print output to stdout and return whether it was written."""
     try:
         if sys.stdout is None:
             raise AttributeError("stdout unavailable")
-        output = json.dumps(report, ensure_ascii=True) if args.json else _text(report)
         encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
         print(output.encode(encoding, errors="backslashreplace").decode(encoding), file=sys.stdout)
         sys.stdout.flush()
     except (OSError, UnicodeError, AttributeError) as exc:
-        try:
-            print(f"twinread: output failed: {type(exc).__name__}", file=sys.stderr)
-        except (OSError, UnicodeError, AttributeError):
-            pass
+        _warn(f"twinread: output failed: {type(exc).__name__}")
+        return False
+    return True
+
+
+def _compare_many(parser, args):
+    """Report on each path in order, then a summary. The highest exit code of any file wins."""
+    inspect = None
+    entries = []
+    codes = []
+    for path in args.files:
+        reason = _unreadable(path)
+        if reason is not None:
+            _warn(f"twinread: error: cannot read {path}: {reason}")
+            entries.append({"file": path, "error": reason})
+            codes.append(3)
+            continue
+        inspect = inspect or _load_inspect(parser)
+        report = _report(inspect, path, args.all)
+        codes.append(report["summary"]["exit_code"])
+        if args.json:
+            entries.append(report)
+        elif not _write(_text(report) + "\n"):
+            return 4
+    agree, differ, cannot_compare, unreadable = (codes.count(code) for code in range(4))
+    if args.json:
+        output = json.dumps({
+            "tool": "csv-twinread", "version": __version__, "files": entries,
+            "summary": {"files": len(codes), "agree": agree, "differ": differ, "cannot_compare": cannot_compare,
+                        "unreadable": unreadable, "exit_code": max(codes)},
+        }, ensure_ascii=True)
+    else:
+        output = (f"{len(codes)} files: {agree} agree, {differ} differ, "
+                  f"{cannot_compare} cannot be compared, {unreadable} unreadable")
+    return max(codes) if _write(output) else 4
+
+
+def main(argv=None):
+    parser = Parser(prog="twinread", description="Compare pandas and DuckDB default CSV reads.",
+                    epilog="Exit codes: 0 no value differences; 1 differences; 2 cannot compare; 3 bad input; 4 output failed. "
+                           "With several files, the highest code of any file is used.")
+    parser.add_argument("files", metavar="PATH", nargs="+", help="CSV file to compare; give several to check each one")
+    parser.add_argument("--json", action="store_true", help="write a machine-readable JSON report")
+    parser.add_argument("--all", action="store_true", help="include every differing cell in --json output")
+    parser.add_argument("--version", action="version", version=f"csv-twinread {__version__}",
+                        help="show the version and exit")
+    args = parser.parse_args(argv)
+    if len(args.files) > 1:
+        return _compare_many(parser, args)
+    path = args.files[0]
+    reason = _unreadable(path)
+    if reason is not None:
+        parser.exit(3, f"twinread: error: cannot read {path}: {reason}\n")
+    report = _report(_load_inspect(parser), path, args.all)
+    if not _write(json.dumps(report, ensure_ascii=True) if args.json else _text(report)):
         return 4
-    return code
+    return report["summary"]["exit_code"]
 
 
 def _entrypoint():

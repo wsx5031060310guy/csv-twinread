@@ -1,2 +1,2 @@
-include CHANGELOG.md
-recursive-include tests *.py *.csv
+include CHANGELOG.md .pre-commit-hooks.yaml
+recursive-include tests *.py *.csv *.json
