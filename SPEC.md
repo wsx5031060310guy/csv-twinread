@@ -9,13 +9,14 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
 ## Scope
 
 **In scope:**
-- Command `twinread FILE`, with options `--json`, `--all`, `--version`, and `-h`/`--help`. `--json` and `--all` are off by default.
+- Command `twinread PATH [PATH ...]`, with options `--json`, `--all`, `--version`, and `-h`/`--help`. `--json` and `--all` are off by default.
 - Both engines use defaults only: `pandas.read_csv(path)` and `duckdb.read_csv(path)`, passing no arguments. The goal is specifically to compare "default behavior".
 - Output must include the pandas, DuckDB, and Python versions used for the run.
 
 **Out of scope (v1):**
 - MCP server, automatic fixing of read arguments, GUI, cloud service.
 - A third engine (polars, etc.).
+- Searching folders or expanding wildcards. The shell and pre-commit do that.
 - Checking cases where "both sides read the same value, but both differ from the raw text" (for example, both sides reading 007 as 7). To be added later.
 - Chunked processing for large files. v1 loads the entire file into memory; the README must document this limitation.
 
@@ -29,6 +30,7 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
   - `src/twinread/core.py`: reading, comparison, and generating the report data structure.
   - `src/twinread/cli.py`: argparse, text and JSON output, exit codes.
   - `src/twinread/__init__.py`: reads the version number from package metadata (set in `pyproject.toml`).
+  - `.pre-commit-hooks.yaml`: one pre-commit hook, `csv-twinread`, which runs the installed command on CSV files.
 
 ## Algorithm
 
@@ -203,6 +205,28 @@ The JSON (`--json`) structure is as follows:
 | 2 | Structure check blocks comparison (either engine failed to read, differing column counts, differing row counts, or differing delimiters) |
 | 3 | Path missing or not a regular file, pandas or DuckDB not installed, or invalid arguments |
 | 4 | Report cannot be written to stdout |
+
+### 6. Several Files
+
+One path produces exactly the output described above. With two or more paths:
+
+- Files are compared one by one, in the order given. A path given twice is compared twice.
+- A path that is missing or not a regular file does not stop the run: its error goes to stderr in the single-file wording, and the other files are still compared.
+- The exit code is the most severe code of any file, in the order 4, 3, 2, 1, 0. If a report cannot be written, the run stops with 4. Invalid arguments and a missing package exit 3 without any report.
+- Text output: each readable file's report, each followed by an empty line, then the last line `N files: N agree, N differ, N cannot be compared, N unreadable`. These counts are the files with code 0, 1, 2 and 3.
+- JSON output is one line:
+
+```json
+{
+  "tool": "csv-twinread",
+  "version": "0.2.1",
+  "files": [
+    {"file": "tests/fixtures/ok.csv", "...": "the full single-file report"},
+    {"file": "not-here.csv", "error": "No such file or directory"}
+  ],
+  "summary": {"files": 2, "agree": 1, "differ": 0, "cannot_compare": 0, "unreadable": 1, "exit_code": 3}
+}
+```
 
 ## Acceptance: Test Fixtures and Expected Results (Measured with pandas 3.1.2, duckdb 2.0.1)
 

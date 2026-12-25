@@ -61,7 +61,7 @@ twinread --version            # print csv-twinread and its installed version
 
 | Option | Default | Effect |
 |---|---|---|
-| `PATH` | required | The one CSV file to compare. |
+| `PATH` | required | The CSV file to compare. Give several paths to [check several files](#check-several-files). |
 | `--json` | off (text report) | Write a machine-readable JSON report on one line. |
 | `--all` | off (`cells` is `null`) | Fill each column's `cells` array with every `value` or `missing` cell. It affects `--json` output only. |
 | `--version` | | Print the version and exit 0. |
@@ -96,7 +96,65 @@ Exit codes:
 | 3 | Input path is missing or not a regular file, a required Python package is missing, or arguments are invalid. |
 | 4 | The report could not be written to stdout. |
 
+With several files, the exit code is the highest code of any file.
+
 Missing or invalid input paths use `twinread: error: cannot read PATH: REASON`. Invalid arguments print the usage line and `twinread: error: MESSAGE`. If pandas or DuckDB is missing, the command prints `twinread: error: PACKAGE is not installed` to stderr without a traceback.
+
+## Check several files
+
+This needs a version newer than 0.2.1, which accepts one path only. Until that version is on PyPI, install from the main branch: `pip install git+https://github.com/wsx5031060310guy/csv-twinread`.
+
+```console
+$ twinread tests/fixtures/ok.csv tests/fixtures/blank_diff.csv
+tests/fixtures/ok.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.18, twinread 0.2.1
+Rows: pandas 2, DuckDB 2; columns: pandas 2, DuckDB 2
+pandas and DuckDB agree on every cell.
+
+tests/fixtures/blank_diff.csv — pandas 3.1.2, DuckDB 2.0.1, Python 3.13.18, twinread 0.2.1
+Rows: pandas 2, DuckDB 2; columns: pandas 2, DuckDB 2
+b: str vs VARCHAR (missing); missing=1, value=0; first row=2, line=4, raw='NA', pandas=None, DuckDB='NA'
+
+2 files: 1 agree, 1 differ, 0 cannot be compared, 0 unreadable
+```
+
+This example exits **1**. Each file gets the same report as in a run of its own, in the order you give the paths, and the last line counts the files. A file given twice is checked twice.
+
+If a file is missing or not a regular file, its error goes to stderr and the other files are still compared. The exit code is the most severe one of any file, in the order 4, 3, 2, 1, 0.
+
+`--json` still writes one line, but its shape differs from the single-file report:
+
+```sh
+twinread tests/fixtures/ok.csv tests/fixtures/blank_diff.csv --json
+```
+
+| Field | Content |
+|---|---|
+| `tool`, `version` | Same as in the single-file report. |
+| `files` | One entry per path, in order: the full single-file report, or `{"file": PATH, "error": REASON}` for an unreadable file. |
+| `summary` | File counts `files`, `agree`, `differ`, `cannot_compare` and `unreadable`, plus the overall `exit_code`. |
+
+Put options before or after all the paths, not between them. Put `--` before paths that start with a hyphen: `twinread --json -- -data.csv`. twinread does not search folders or expand wildcards itself; your shell does that for `data/*.csv`.
+
+## pre-commit
+
+The repository provides a [pre-commit](https://pre-commit.com/) hook that checks the CSV files in each commit. Add it to your `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/wsx5031060310guy/csv-twinread
+    rev: COMMIT_OR_TAG  # a release tag newer than v0.2.1, or a full commit hash
+    hooks:
+      - id: csv-twinread
+```
+
+The hook is not in 0.2.1 or older. Until a newer release exists, set `rev` to a full commit hash from the main branch, not to `main` itself: pre-commit does not support branch names there. Then run:
+
+```sh
+pre-commit install                        # check staged CSV files on every commit
+pre-commit run csv-twinread --all-files   # check every CSV file in the repository now
+```
+
+A commit is blocked when any file exits with a code other than 0, so a CSV with a known difference, such as `NA` in a text column, blocks it too. Use pre-commit's `files` or `exclude` setting to choose which CSV files to check. pre-commit may split a long file list over several runs, each with its own summary line.
 
 ## Fixing what it finds
 

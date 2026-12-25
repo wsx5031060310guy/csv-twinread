@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Compare several CSV files in one run: `twinread a.csv b.csv`. Text output has each file's report and a last line that counts the files; `--json` writes one object with `files` and `summary`. An unreadable file does not stop the others, and the exit code is the highest of any file. Output for a single file is unchanged.
+- Add a pre-commit hook, `csv-twinread`, that checks the CSV files in a commit.
+
 ### Fixed
 
 - Report a structure problem (exit code 1 instead of a possible 0) when rows have more fields than the header and pandas silently uses the first fields as its index, which shifts its columns.

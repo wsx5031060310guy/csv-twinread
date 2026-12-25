@@ -28,17 +28,19 @@ pandas and DuckDB read the same CSV differently, and neither raises an error. Fo
 
    If `twinread` is not installed, run `uvx csv-twinread path/to/file.csv --json` instead. Note that `uvx` uses the newest pandas and DuckDB, not the project's versions.
 
-2. Read the exit code:
+   With a version newer than 0.2.1 you can check several files in one run: `twinread a.csv b.csv --json`. The JSON then has `files` (one single-file report per path, or `file` and `error` if the path is unreadable) and `summary` (file counts and `exit_code`). Version 0.2.1 and older accept one path only.
+
+2. Read the exit code. With several files it is the highest code of any file:
 
    | Code | Meaning |
    |---|---|
    | 0 | The engines agree on every value. `type`-only differences are allowed. |
    | 1 | Some columns differ, or `structure.problems` is not empty (for example, pandas shifted its columns because rows are longer than the header). |
    | 2 | The engines could not be compared. Read `structure.problems` and the two `error` fields. |
-   | 3 | The path is missing or not a regular file, pandas or DuckDB is not installed, or the arguments are invalid. Read stderr; there is no JSON report. |
+   | 3 | The path is missing or not a regular file, pandas or DuckDB is not installed, or the arguments are invalid. Read stderr; there is no JSON report for that file. With several files, the other files are still in `files`. |
    | 4 | Output failed; the report was not written successfully. |
 
-3. In the JSON report, inspect `columns`. For each column whose `kind` is `value` or `missing`, look at `first`:
+3. In the JSON report (each entry of `files` when you gave several paths), inspect `columns`. For each column whose `kind` is `value` or `missing`, look at `first`:
    - `raw` is the text in the file, or `null` if twinread could not match it to the row (for example, in a gzip-compressed CSV).
    - `pandas` and `duckdb` are string representations of what each engine read (or `null` for a missing value), not the original typed values.
 
