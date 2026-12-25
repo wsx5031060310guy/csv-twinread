@@ -27,6 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Name spaces before an opening quote also when DuckDB found no header.
 - Say when pandas skips lines of only spaces or tabs that DuckDB reads as rows in a one-column file, including a file with only a header.
 - In files with CR line endings, name the field pandas dropped after a blank line also when pandas then fails, instead of saying the file has no header, and stop reporting an index shift when pandas skipped that row entirely.
+- Stop comparing cells out of step when DuckDB skips a `#` comment line and also reads the header as data, which keeps the row counts equal. The file is now reported as not comparable (exit code 2 instead of 1).
+- Name `#` comment lines, and other lines at the top of the file, that DuckDB skips and pandas does not, instead of only saying that the counts differ or blaming the rows below them. This includes files with only a header.
+- Name rows with extra commas at the end when they make pandas fail, and say what DuckDB does with them.
 - List the columns whose names differ in the text report, for example duplicate or whitespace-only header names, and quote names that start or end with whitespace.
 
 ## [0.2.1] - 2026-12-12
