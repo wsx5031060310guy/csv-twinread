@@ -6,9 +6,11 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from twinread import cli
 from twinread.core import compare_cell, inspect
 
 
@@ -139,6 +141,25 @@ def test_next_step_can_be_pasted_into_a_shell(tmp_path, name, character, option)
     assert (pasted.returncode, pasted.stderr) == (1, "")
     assert pasted.stdout.startswith(f"{name} — ")
     assert "raw='02134'" in pasted.stdout
+
+
+@pytest.mark.parametrize("name,safe", [
+    ("my data.csv", True), ("it's & new;(1).csv", True), ("$(calc).csv", False), ("$HOME.csv", False), ("a`n.csv", False),
+    ("%PATH%.csv", False), ("a\u201c;calc;\u201d.csv", False), ("a\u201e;calc.csv", False)])
+@pytest.mark.parametrize("payload,command", [
+    (b"zip;name\n02134;Mei\n10001;Ann\n", 'Try: twinread --delimiter ";" "{0}.csv"'),
+    (b"a,b\n1,\xa5\n", 'iconv -f ENCODING -t UTF-8 "{0}.csv" > "{0}.utf8.csv"')], ids=["delimiter", "encoding"])
+def test_windows_next_step_never_holds_a_name_the_shell_could_expand(
+        tmp_path, monkeypatch, capsys, name, safe, payload, command):
+    write(tmp_path, name, payload)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "os", SimpleNamespace(name="nt"))
+    assert cli.main([name]) == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == command.format(name.removesuffix(".csv") if safe else "PATH")
+    # Only the heading, which is not a command, still shows the real name.
+    assert safe or not any(name in line for line in lines[1:])
+    assert any(line.startswith("Replace PATH.csv ") for line in lines) != safe
 
 
 @posix_shell

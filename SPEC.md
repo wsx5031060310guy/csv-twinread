@@ -261,6 +261,8 @@ Code and `verification` are `null` unless `status` is `suggested`. Repeated name
 
 Without the option, when DuckDB detected a delimiter other than a comma, the text report ends with a command that can be pasted into a terminal, for example `Try: twinread --delimiter ';' s1.csv`. A tab is written as `tab`. The delimiter and the path are quoted for the shell, and `--` comes before a path that starts with a hyphen. The line is left out in two cases: DuckDB detected a delimiter the option does not accept, or the file has a single data row and reading it with that delimiter finds nothing to report (as in `semi.csv`). JSON has no field for this line.
 
+On Windows, names in this command and in the `iconv` line of section 9 are put in double quotes, which both PowerShell and cmd accept. A path with `$`, a backtick, `%` or a double quote (straight or curly) is never put in a command, because these shells could expand or run part of it even in double quotes. The command then has the placeholder `PATH.csv`, and the line before it says to replace it.
+
 ### 9. Files That Are Not UTF-8
 
 DuckDB and pandas read UTF-8 by default, so these files are not compared (exit code 2).

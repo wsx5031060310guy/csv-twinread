@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Compare several CSV files in one run: `twinread a.csv b.csv`. Text output has each file's report and a last line that counts the files; `--json` writes one object with `files` and `summary`. An unreadable file does not stop the others, and the exit code is the highest of any file. Output for a single file is unchanged.
 - Add `--suggest`, which prints `pd.read_csv(...)` and `duckdb.read_csv(...)` code that reads the differing columns as text. twinread reads the file again with those arguments first and reports how many cells still differ. With `--json`, each compared file gets a `suggestion` object. Exit codes, and output without the option, are unchanged.
 - Add `--delimiter CHAR` (one ASCII character, or `tab`), which makes both engines read with the same field separator, so semicolon and tab files are compared cell by cell. It applies to every file given, `--suggest` includes it in the code, and `--json` reports it in a new `delimiter` field. If only one column is read with it, the report says so and the exit code is 1.
-- When DuckDB detects a delimiter other than a comma, end the text report with the command to run next, such as `Try: twinread --delimiter ';' data.csv`.
+- When DuckDB detects a delimiter other than a comma, end the text report with the command to run next, such as `Try: twinread --delimiter ';' data.csv`. On Windows, a file name that PowerShell or cmd could expand or run is replaced by the placeholder `PATH.csv`.
 - Add a pre-commit hook, `csv-twinread`, that checks the CSV files in a commit.
 
 ### Fixed

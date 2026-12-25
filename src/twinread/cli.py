@@ -62,23 +62,35 @@ def _suggestion_text(suggestion):
 
 
 def _shell(value):
-    """Quote a value for the terminal. Windows shells do not all know single quotes, and its file names hold no double quote."""
+    """Quote a value for the terminal. On Windows, first check a file name with _expands."""
     return f'"{value}"' if os.name == "nt" else shlex.quote(value)
 
 
-def _shell_path(path):
-    return ("-- " if path.startswith("-") else "") + _shell(path)
+def _expands(path):
+    """Return whether a Windows shell could expand or run part of path inside double quotes.
+
+    PowerShell expands $ and backticks there and lets a curly double quote end the string; cmd expands %.
+    Single quotes are no way out, because cmd does not know them.
+    """
+    return os.name == "nt" and re.search('[$`%"\u201c\u201d\u201e]', path) is not None
 
 
 def _next_step(report, inspect):
     """Return the lines that say how to go on with a file whose encoding or delimiter blocked the comparison."""
     from .core import NOT_UTF8
     path, structure = report["file"], report["structure"]
+    # A name that cannot be quoted safely is never part of a command to paste.
+    shown, note = path, []
+    if _expands(path):
+        shown = "PATH.csv"
+        note = ["Replace PATH.csv with the file's name, quoted for your shell. "
+                "It is left out because PowerShell or cmd could expand or run part of it, even in double quotes:"]
+    source = ("-- " if path.startswith("-") else "") + _shell(shown)
     if any(problem.startswith(NOT_UTF8) for problem in structure["problems"]):
-        source = Path(path)
-        target = str(source.with_name(f"{source.stem}.utf8{source.suffix}"))
+        name = Path(shown)
+        target = str(name.with_name(f"{name.stem}.utf8{name.suffix}"))
         return ["Convert the file to UTF-8 first. Replace ENCODING with the file's real encoding; twinread does not guess it:",
-                f"iconv -f ENCODING -t UTF-8 {_shell_path(path)} > {_shell(target)}"]
+                *note, f"iconv -f ENCODING -t UTF-8 {source} > {_shell(target)}"]
     delimiter = structure["duckdb"]["delimiter"]
     if "delimiter" in report or delimiter in {None, ","}:
         return []
@@ -89,7 +101,7 @@ def _next_step(report, inspect):
     # A single data row is quick to check: if it agrees with that delimiter, another run would show nothing.
     if structure["duckdb"]["rows"] == 1 and _exit_code(inspect(path, delimiter=delimiter)) == 0:
         return []
-    return [f"Try: twinread --delimiter {'tab' if delimiter == chr(9) else _shell(delimiter)} {_shell_path(path)}"]
+    return [*note, f"Try: twinread --delimiter {'tab' if delimiter == chr(9) else _shell(delimiter)} {source}"]
 
 
 def _text(report, inspect):
