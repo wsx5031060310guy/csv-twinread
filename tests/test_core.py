@@ -735,3 +735,32 @@ def test_comment_lines_in_gzip_file_do_not_break_the_report(tmp_path):
     path.write_bytes(gzip.compress(b"a,b\n# n\n1,x\n"))
     structure = inspect(path)["structure"]
     assert (structure["blocking"], structure["problems"]) == (True, ["row counts differ"])
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,columns,notes", [
+    ('"title\nmore"\na,b\n1,2\n3,4\n', ["a", "b"], [SKIPPED.format(3, 1, 1)]),
+    ('"t1\nt2\nt3"\n\na,b,c\n1,2,3\n3,4,5\n', ["a", "b", "c"], [SKIPPED.format(5, 1, 1)]),
+    ('# n\n"# n\nm"\na,b\nw0,w1\n10,11\n', ["w0", "w1"], [COMMENTS.format(1, 1), SKIPPED.format(5, 2, 2)]),
+    ('"t\nu",z\na,b\nx0,"p1\nq",\nx10,x11\n', ['u"', "z"], [SKIPPED.format(2, 1, 1)]),
+], ids=["multiline-title", "three-lines-and-blank", "comment-not-counted", "quotes-not-seen"])
+def test_first_line_duckdb_reads_after_multiline_records(tmp_path, newline, text, columns, notes):
+    """DuckDB counts skipped records, but lines when it does not see the double quotes; comments never count."""
+    structure = inspect(write_csv(tmp_path / "skip.csv", text, newline))["structure"]
+    assert structure["duckdb"]["columns"] == columns
+    assert [problem for problem in structure["problems"] if "skip" in problem and "index" not in problem] == notes
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+@pytest.mark.parametrize("text,notes", [
+    ("a,b\n0,1\n10,11,z\n20,21,,\n30,31\n", []),
+    ('"t\nu",z\na,b\n0,w1,z\n10,w11,\n20,x21,z\n', []),
+    ("a,b\n0,1\n10,11,,\n20,21,z\n30,31\n", [TRAILING_COMMA.format(1, 3, 4, 2, ONE_COLUMN)]),
+    ('a,b\n1,"p\nq"\n2,y,\n3,w,z\n', [TRAILING_COMMA.format(1, 4, 3, 2, "DuckDB skips the header and starts reading at line 4")]),
+    ('a,b\nw0,w1\nx10,"p11\nq",\nx20,"p21\nq"\nx30,31,,\n',
+     [TRAILING_COMMA.format(2, 3, 3, 2, "DuckDB skips the header and starts reading at line 7")]),
+], ids=["other-field-first", "other-field-first-header-lost", "comma-first", "comma-first-after-multiline", "quotes-not-seen"])
+def test_trailing_comma_is_blamed_only_for_the_row_pandas_stops_at(tmp_path, newline, text, notes):
+    structure = inspect(write_csv(tmp_path / "comma.csv", text, newline))["structure"]
+    assert structure["pandas"]["error"].startswith("ParserError")
+    assert (structure["blocking"], structure["problems"]) == (True, ["pandas read failed", *notes])
