@@ -156,6 +156,8 @@ pre-commit run csv-twinread --all-files   # check every CSV file in the reposito
 
 A commit is blocked when any file exits with a code other than 0, so a CSV with a known difference, such as `NA` in a text column, blocks it too. Use pre-commit's `files` or `exclude` setting to choose which CSV files to check. pre-commit may split a long file list over several runs, each with its own summary line.
 
+The hook passes `--` before the file names, so a name that starts with a hyphen works. If you set `args` yourself, you replace that default, so end your list with it: `args: ["--json", "--"]`.
+
 ## Fixing what it finds
 
 Pin down the columns twinread flags, in whichever engine you keep:

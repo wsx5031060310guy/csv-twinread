@@ -30,7 +30,7 @@ Users: engineers migrating pandas pipelines to DuckDB (or vice versa), and the c
   - `src/twinread/core.py`: reading, comparison, and generating the report data structure.
   - `src/twinread/cli.py`: argparse, text and JSON output, exit codes.
   - `src/twinread/__init__.py`: reads the version number from package metadata (set in `pyproject.toml`).
-  - `.pre-commit-hooks.yaml`: one pre-commit hook, `csv-twinread`, which runs the installed command on CSV files.
+  - `.pre-commit-hooks.yaml`: one pre-commit hook, `csv-twinread`, which runs the installed command on CSV files. Its default `args` is `--`, so file names that start with a hyphen are not read as options.
 
 ## Algorithm
 

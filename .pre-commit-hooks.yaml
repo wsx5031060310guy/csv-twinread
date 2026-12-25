@@ -2,5 +2,6 @@
   name: csv-twinread
   description: Find CSV cells that pandas and DuckDB read differently
   entry: csv-twinread
+  args: ["--"]  # filenames follow, and one may start with a hyphen
   language: python
   types: [csv]

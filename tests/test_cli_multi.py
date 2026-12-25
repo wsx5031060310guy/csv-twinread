@@ -160,3 +160,13 @@ def test_pre_commit_hook_runs_an_installed_command_on_csv_files():
     assert (fields["language"], fields["types"]) == ("python", "[csv]")
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
     assert fields["entry"] in scripts
+
+
+def test_pre_commit_hook_accepts_a_file_name_with_a_leading_hyphen(tmp_path):
+    # pre-commit runs entry, then args, then the file names.
+    hook = (ROOT / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
+    args = re.search(r"^  args: (\[.*?\])", hook, re.M)
+    (tmp_path / "-data.csv").write_text("id,note\n1,x\n", encoding="utf-8")
+    result = run(*json.loads(args[1] if args else "[]"), "-data.csv", cwd=tmp_path)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.startswith("-data.csv — ")
