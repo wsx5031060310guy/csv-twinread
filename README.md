@@ -96,7 +96,7 @@ Exit codes:
 |---|---|
 | 0 | No `value` or `missing` columns. `type`-only differences still exit 0. |
 | 1 | At least one `value` or `missing` column, column names differ, pandas used extra leading fields as its index, or `--delimiter` left only one column. |
-| 2 | The engines cannot be compared: one failed to read the file, the row or column counts differ, or DuckDB split the fields on a delimiter other than a comma and you did not pass `--delimiter`. The report names mixed line endings, blank lines, rows of uneven length, or [bytes that are not UTF-8](#files-that-are-not-utf-8) when they are the likely cause. |
+| 2 | The engines cannot be compared: one failed to read the file, the row or column counts differ, or DuckDB split the fields on a delimiter other than a comma and you did not pass `--delimiter`. The report names mixed line endings, blank lines, `#` comment lines that only DuckDB skips, extra commas at the end of rows, rows of uneven length, or [bytes that are not UTF-8](#files-that-are-not-utf-8) when they are the likely cause. |
 | 3 | Input path is missing or not a regular file, a required Python package is missing, or arguments are invalid. |
 | 4 | The report could not be written to stdout. |
 

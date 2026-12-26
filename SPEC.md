@@ -51,6 +51,7 @@ The following cases must be added to `structure.problems` and set `structure.blo
 - The two sides have different column counts.
 - The two sides have different row counts.
 - The column counts match, but DuckDB detected a delimiter other than the comma pandas uses (`delimiters differ`), so the columns do not line up.
+- DuckDB skipped a comment line below the first line pandas reads. The row counts can still match when DuckDB also read the header as data (`1,2`, `# note`, `3,4`), but the rows do not line up.
 
 The following case only records a problem and **does not block** comparison:
 - The column counts match but column names differ, for example duplicate column names renamed by pandas to `a.1` and by DuckDB to `a_1`. Columns are always aligned **by position** thereafter.
@@ -70,10 +71,13 @@ In files with CR line endings, pandas drops the empty first field of a row that 
 When the comparison is blocked, append the cause found in the raw text, if any:
 - pandas reached the end of the file inside a quoted field: the line where the unclosed record starts.
 - DuckDB failed and line endings outside quoted fields are mixed: the count of each ending.
-- Column counts differ: the number of rows with fewer or more fields than the header, and the first such line.
+- DuckDB detected `#` as its comment character: the number of records that start with an unquoted `#`, optionally after spaces, and the first one. DuckDB skips them, pandas does not.
+- DuckDB skipped other non-blank lines at the top: the line it starts reading at, the number of skipped lines and the first one. If DuckDB found no header and the first skipped line does not start with `#`, that line is the header, so this is not reported.
+- pandas failed on a row whose surplus fields are all empty: the number of rows with extra commas at the end, the first one, and what DuckDB did with them (dropped the field, read each line as one column, or skipped the header).
+- Column counts differ: the number of rows with fewer or more fields than the header, and the first such line. Lines that only DuckDB skips are left out.
 - Only row counts differ, in a one-column file: the number of blank lines and the first one (DuckDB reads each as a NULL row).
 - Only row counts differ, in a one-column file: the number of unquoted lines of only spaces or tabs after the header and the first one (pandas skips them, DuckDB reads each as a row).
-- Row counts differ and DuckDB detected no header (for example `1,2`): the header line it read as data.
+- Row counts differ, or DuckDB skipped lines, and DuckDB detected no header (for example `1,2`): the header line it read as data.
 - Row counts differ and DuckDB took a line of only spaces or tabs before the header as its one-column header: that line.
 
 Unquoted lines of only spaces or tabs before the header count as blank lines, because pandas skips them.
