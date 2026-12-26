@@ -2,8 +2,10 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 
@@ -14,6 +16,16 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
         self.exit(3, f"{self.prog}: error: {message}\n")
+
+
+def _delimiter(value):
+    """Return the character a --delimiter value stands for."""
+    if value == "tab":
+        return "\t"
+    if len(value) != 1 or not value.isascii() or value in '"\r\n':
+        raise argparse.ArgumentTypeError("must be one ASCII character other than a double quote or a line break, "
+                                         f"or the word tab; got {value!a}")
+    return value
 
 
 def _one_line(name):
@@ -49,14 +61,57 @@ def _suggestion_text(suggestion):
             f"{suggestion['duckdb']}\n\n{verdict}")
 
 
-def _text(report):
+def _shell(value):
+    """Quote a value for the terminal. On Windows, first check a file name with _expands."""
+    return f'"{value}"' if os.name == "nt" else shlex.quote(value)
+
+
+def _expands(path):
+    """Return whether a Windows shell could expand or run part of path inside double quotes.
+
+    PowerShell expands $ and backticks there and lets a curly double quote end the string; cmd expands %.
+    Single quotes are no way out, because cmd does not know them.
+    """
+    return os.name == "nt" and re.search('[$`%"\u201c\u201d\u201e]', path) is not None
+
+
+def _next_step(report, inspect):
+    """Return the lines that say how to go on with a file whose encoding or delimiter blocked the comparison."""
+    from .core import NOT_UTF8
+    path, structure = report["file"], report["structure"]
+    # A name that cannot be quoted safely is never part of a command to paste.
+    shown, note = path, []
+    if _expands(path):
+        shown = "PATH.csv"
+        note = ["Replace PATH.csv with the file's name, quoted for your shell. "
+                "It is left out because PowerShell or cmd could expand or run part of it, even in double quotes:"]
+    source = ("-- " if path.startswith("-") else "") + _shell(shown)
+    if any(problem.startswith(NOT_UTF8) for problem in structure["problems"]):
+        name = Path(shown)
+        target = str(name.with_name(f"{name.stem}.utf8{name.suffix}"))
+        return ["Convert the file to UTF-8 first. Replace ENCODING with the file's real encoding; twinread does not guess it:",
+                *note, f"iconv -f ENCODING -t UTF-8 {source} > {_shell(target)}"]
+    delimiter = structure["duckdb"]["delimiter"]
+    if "delimiter" in report or delimiter in {None, ","}:
+        return []
+    try:
+        _delimiter(delimiter)
+    except argparse.ArgumentTypeError:
+        return []
+    # A single data row is quick to check: if it agrees with that delimiter, another run would show nothing.
+    if structure["duckdb"]["rows"] == 1 and _exit_code(inspect(path, delimiter=delimiter)) == 0:
+        return []
+    return [*note, f"Try: twinread --delimiter {'tab' if delimiter == chr(9) else _shell(delimiter)} {source}"]
+
+
+def _text(report, inspect):
     versions = report["versions"]
     structure = report["structure"]
     lines = [f"{report['file']} — pandas {versions['pandas']}, DuckDB {versions['duckdb']}, Python {versions['python']}, twinread {versions['twinread']}"]
     for problem in structure["problems"]:
         lines.append(f"Structure: {problem}")
     delimiter = structure["duckdb"]["delimiter"]
-    if delimiter not in {None, ","}:
+    if delimiter not in {None, report.get("delimiter", ",")}:
         lines.append(f"Structure: DuckDB split fields on {delimiter!r}, pandas on ','")
     for engine in ("pandas", "duckdb"):
         if structure[engine]["error"]:
@@ -80,6 +135,7 @@ def _text(report):
             lines.append(line)
     if not structure["problems"] and not any(c["kind"] in {"value", "missing"} for c in report["columns"]):
         lines.append("pandas and DuckDB agree on every cell.")
+    lines += _next_step(report, inspect)
     if "suggestion" in report:
         lines += ["", _suggestion_text(report["suggestion"])]
     return "\n".join(lines)
@@ -102,8 +158,16 @@ def _load_inspect(parser):
     return inspect
 
 
-def _report(inspect, path, all_cells, with_suggestion):
-    report = inspect(path, all_cells=all_cells)
+def _exit_code(report):
+    if report["structure"]["blocking"]:
+        return 2
+    if report["structure"]["problems"] or any(column["kind"] in {"value", "missing"} for column in report["columns"]):
+        return 1
+    return 0
+
+
+def _report(inspect, path, args):
+    report = inspect(path, all_cells=args.all, delimiter=args.delimiter)
     report["tool"] = "csv-twinread"
     report["version"] = __version__
     report["libraries"] = [
@@ -114,14 +178,8 @@ def _report(inspect, path, all_cells, with_suggestion):
     summary = report["summary"]
     summary["columns"] = len(report["columns"])
     summary["differ"] = summary["value_columns"] + summary["missing_columns"]
-    if report["structure"]["blocking"]:
-        code = 2
-    elif report["structure"]["problems"] or summary["differ"]:
-        code = 1
-    else:
-        code = 0
-    summary["exit_code"] = code
-    if with_suggestion:
+    summary["exit_code"] = _exit_code(report)
+    if args.suggest:
         from .suggest import suggest
         report["suggestion"] = suggest(report)
     return report
@@ -161,11 +219,11 @@ def _compare_many(parser, args):
             codes.append(3)
             continue
         inspect = inspect or _load_inspect(parser)
-        report = _report(inspect, path, args.all, args.suggest)
+        report = _report(inspect, path, args)
         codes.append(report["summary"]["exit_code"])
         if args.json:
             entries.append(report)
-        elif not _write(_text(report) + "\n"):
+        elif not _write(_text(report, inspect) + "\n"):
             return 4
     agree, differ, cannot_compare, unreadable = (codes.count(code) for code in range(4))
     if args.json:
@@ -189,6 +247,9 @@ def main(argv=None):
     parser.add_argument("--all", action="store_true", help="include every differing cell in --json output")
     parser.add_argument("--suggest", action="store_true",
                         help="print pandas and DuckDB reads that agree, checked by reading the file again")
+    parser.add_argument("--delimiter", metavar="CHAR", type=_delimiter,
+                        help="field separator for both engines and for every file given: one ASCII character, or tab "
+                             "(default: pandas uses a comma, DuckDB detects it)")
     parser.add_argument("--version", action="version", version=f"csv-twinread {__version__}",
                         help="show the version and exit")
     args = parser.parse_args(argv)
@@ -198,8 +259,9 @@ def main(argv=None):
     reason = _unreadable(path)
     if reason is not None:
         parser.exit(3, f"twinread: error: cannot read {path}: {reason}\n")
-    report = _report(_load_inspect(parser), path, args.all, args.suggest)
-    if not _write(json.dumps(report, ensure_ascii=True) if args.json else _text(report)):
+    inspect = _load_inspect(parser)
+    report = _report(inspect, path, args)
+    if not _write(json.dumps(report, ensure_ascii=True) if args.json else _text(report, inspect)):
         return 4
     return report["summary"]["exit_code"]
 

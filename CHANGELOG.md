@@ -10,10 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Compare several CSV files in one run: `twinread a.csv b.csv`. Text output has each file's report and a last line that counts the files; `--json` writes one object with `files` and `summary`. An unreadable file does not stop the others, and the exit code is the highest of any file. Output for a single file is unchanged.
 - Add `--suggest`, which prints `pd.read_csv(...)` and `duckdb.read_csv(...)` code that reads the differing columns as text. twinread reads the file again with those arguments first and reports how many cells still differ. With `--json`, each compared file gets a `suggestion` object. Exit codes, and output without the option, are unchanged.
+- Add `--delimiter CHAR` (one ASCII character, or `tab`), which makes both engines read with the same field separator, so semicolon and tab files are compared cell by cell. It applies to every file given, `--suggest` includes it in the code, and `--json` reports it in a new `delimiter` field. If only one column is read with it, the report says so and the exit code is 1.
+- When DuckDB detects a delimiter other than a comma, end the text report with the command to run next, such as `Try: twinread --delimiter ';' data.csv`. On Windows, a file name that PowerShell or cmd could expand or run is replaced by the placeholder `PATH.csv`.
 - Add a pre-commit hook, `csv-twinread`, that checks the CSV files in a commit.
 
 ### Fixed
 
+- Say when a file is not valid UTF-8, with the first invalid byte and its position, instead of only repeating the engines' errors. Name UTF-16 when the file has its byte order mark, and show an `iconv` command to convert the file.
 - Report a structure problem (exit code 1 instead of a possible 0) when rows have more fields than the header and pandas silently uses the first fields as its index, which shifts its columns.
 - When a comparison is blocked, say why in `structure.problems`: mixed line endings, blank lines that DuckDB reads as rows in a one-column file, or the first row with fewer or more fields than the header.
 - Keep each column on one line in text reports when its header contains a line break, and show leftover byte order marks and control characters as escapes. JSON reports are unchanged.
