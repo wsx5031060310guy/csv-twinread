@@ -228,6 +228,21 @@ def test_structure_causes_use_the_given_delimiter(tmp_path, text, blocking, prob
     assert any(problem.startswith(problems) for problem in structure["problems"]), structure["problems"]
 
 
+@pytest.mark.parametrize("text", [
+    "a,b\n1,2\n# note\n3,4\n", "title\n\na,b\n1,2\n3,4\n", "a,b\n1,2,\n3,4,\n", "a,b\n1,2\n3,4,,\n",
+])
+@pytest.mark.parametrize("character", [";", "\t"])
+def test_skipped_lines_and_extra_delimiters_are_named_as_for_commas(tmp_path, text, character):
+    def problems(delimiter):
+        source = tmp_path / "source.csv"
+        source.write_text(text.replace(",", delimiter), encoding="utf-8")
+        return inspect(source, delimiter=delimiter)["structure"]["problems"]
+
+    expected = [problem.replace("extra commas", "extra delimiters") for problem in problems(",")]
+    assert expected
+    assert problems(character) == expected
+
+
 @pytest.mark.parametrize("character", [" ", "\\"])
 def test_awkward_delimiters_with_quote_problems_do_not_crash(tmp_path, character):
     write(tmp_path, "data.csv", 'a;b\n1;"x\\"y;z"\n2; "k;m"\n'.replace(";", character))
