@@ -104,6 +104,10 @@ With several files, the exit code is the highest code of any file.
 
 Missing or invalid input paths use `twinread: error: cannot read PATH: REASON`. Invalid arguments print the usage line and `twinread: error: MESSAGE`. If pandas or DuckDB is missing, the command prints `twinread: error: PACKAGE is not installed` to stderr without a traceback.
 
+The CLI accepts regular file paths; it does not read CSV bytes from standard input. A `-` argument is treated as a path, not as a stdin marker. Redirect a pipeline to a file first, then pass that path to `twinread`.
+
+To verify the CLI from a source checkout, run `uv run pytest -q tests/test_cli_large_e2e.py`. The end-to-end tests create two 3,200-row UTF-8 CSVs in a temporary directory and remove them after the run. They check text and JSON agreement, all 6,400 differing cells from two columns with `--json --all`, and codes 0 (agreement), 1 (differences), and 3 (bad path or option). Successful comparisons and differences write to stdout with empty stderr; invalid input writes a readable error to stderr with empty stdout. The full project suite is `uv run pytest -q`.
+
 ## Check several files
 
 This needs a version newer than 0.2.1, which accepts one path only. Until that version is on PyPI, install from the main branch: `pip install git+https://github.com/wsx5031060310guy/csv-twinread`.
